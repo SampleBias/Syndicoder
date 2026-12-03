@@ -1,6 +1,6 @@
 """Optional integration test against a real llama-server and a local GGUF.
 
-Set NEMO_TEST_LLAMA_SERVER and NEMO_TEST_GGUF to run this test. The GGUF is
+Set SYN_CODER_TEST_LLAMA_SERVER and SYN_CODER_TEST_GGUF to run this test. The GGUF is
 used only to initialize the server; /apply-template does not run inference.
 """
 import json
@@ -16,11 +16,11 @@ import urllib.request
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SERVER = os.environ.get("NEMO_TEST_LLAMA_SERVER")
-MODEL = os.environ.get("NEMO_TEST_GGUF")
+SERVER = os.environ.get("SYN_CODER_TEST_LLAMA_SERVER")
+MODEL = os.environ.get("SYN_CODER_TEST_GGUF")
 
 
-@unittest.skipUnless(SERVER and MODEL, "set NEMO_TEST_LLAMA_SERVER and NEMO_TEST_GGUF")
+@unittest.skipUnless(SERVER and MODEL, "set SYN_CODER_TEST_LLAMA_SERVER and SYN_CODER_TEST_GGUF")
 class Gemma4TemplateTests(unittest.TestCase):
     def test_tool_declaration_and_result_round_trip(self):
         with socket.socket() as sock:

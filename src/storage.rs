@@ -51,7 +51,7 @@ fn atomic_write_impl(
         }
     }
     let temp = parent.join(format!(
-        ".nemo-write-{}-{}",
+        ".syn-coder-write-{}-{}",
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
@@ -94,7 +94,7 @@ fn atomic_write_impl(
 #[cfg(test)]
 pub fn test_dir(label: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!(
-        "nemo-{label}-{}-{}",
+        "syn-coder-{label}-{}-{}",
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));

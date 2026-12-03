@@ -1,10 +1,17 @@
 [package]
-name = "nemocode"
+name = "syn-coder"
 version = "0.1.0"
 edition = "2024"
 description = "Python-first local coding agent for small open models served by llama.cpp"
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/SampleBias/SYN-Coder"
+include = [
+    "Cargo.toml", "Cargo.lock", "README.md", "LICENSE", ".env.example",
+    "src/**/*.rs", "templates/*", "start-syn-coder.sh", "profiles/*.env",
+    "docs/assets/*.png", "docs/implementation.md", "scripts/*.sh",
+    "evals/*.py", "evals/*.json", "tests/*.rs", "tests/*.py",
+]
 
 [dependencies]
 anyhow = "1"

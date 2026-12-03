@@ -12,7 +12,7 @@ use std::{
 pub struct Cli {
     pub command: String,
     pub prompt: Option<String>,
-    pub resume: Option<PathBuf>,
+    pub resume: bool,
     pub arguments: Vec<String>,
 }
 
@@ -30,16 +30,33 @@ pub fn env_u64(name: &str, default: u64) -> Result<u64> {
 }
 
 pub fn chat_template_kwargs() -> Result<Value> {
-    let enabled = match env::var("NEMO_THINKING").as_deref().unwrap_or("off") {
+    let enabled = match env::var("SYN_CODER_THINKING").as_deref().unwrap_or("off") {
         "on" | "true" | "1" => true,
         "off" | "false" | "0" => false,
-        _ => bail!("NEMO_THINKING must be on or off"),
+        _ => bail!("SYN_CODER_THINKING must be on or off"),
     };
     Ok(json!({"enable_thinking": enabled}))
 }
 
+const PREFIX: &str = "SYN_CODER_";
+const LEGACY_PREFIX: &str = "NEMO_";
+
+// Startup only. No call to this helper may occur after creating worker threads.
+fn set_startup_env(key: &str, value: impl AsRef<std::ffi::OsStr>) {
+    // SAFETY: configure() runs synchronously from main before creating the Tokio runtime.
+    unsafe { env::set_var(key, value) }
+}
+
 /// Called before constructing Tokio or starting any worker threads.
 pub fn configure() -> Result<Cli> {
+    for (key, value) in env::vars_os() {
+        if let Some(suffix) = key.to_str().and_then(|key| key.strip_prefix(LEGACY_PREFIX)) {
+            let canonical = format!("{PREFIX}{suffix}");
+            if env::var_os(&canonical).is_none() {
+                set_startup_env(&canonical, value);
+            }
+        }
+    }
     let args: Vec<String> = env::args().skip(1).collect();
     let option = |name: &str| {
         args.iter()
@@ -51,16 +68,29 @@ pub fn configure() -> Result<Cli> {
     // workspace becomes the current directory.
     let launch_directory = env::current_dir()?;
     let selected_config = option("--config")
-        .or_else(|| env::var("NEMO_CONFIG").ok())
+        .or_else(|| env::var("SYN_CODER_CONFIG").ok())
         .filter(|path| !path.is_empty())
         .map(|path| launch_directory.join(path));
-    if let Some(workspace) = option("--workspace").or_else(|| env::var("NEMO_WORKSPACE").ok()) {
+    if let Some(workspace) = option("--workspace").or_else(|| env::var("SYN_CODER_WORKSPACE").ok())
+    {
         env::set_current_dir(workspace).context("select workspace")?;
+        set_startup_env("SYN_CODER_WORKSPACE", env::current_dir()?);
+    }
+    if let Some(config) = &selected_config {
+        set_startup_env("SYN_CODER_CONFIG", config);
     }
     let workspace_config = selected_config.is_none();
     let config = selected_config.unwrap_or(env::current_dir()?.join(".env"));
     if config.is_file() {
-        for (key, value) in parse_config(&std::fs::read_to_string(&config)?)? {
+        let mut entries = parse_config(&std::fs::read_to_string(&config)?)?;
+        // Prefer the canonical spelling regardless of file order. Among identical
+        // spellings the first allowed entry wins, as it did in legacy files.
+        entries.sort_by_key(|(key, _)| key.starts_with(LEGACY_PREFIX));
+        for (key, value) in entries {
+            let key = match key.strip_prefix(LEGACY_PREFIX) {
+                Some(suffix) => format!("{PREFIX}{suffix}"),
+                None => key,
+            };
             if workspace_config && is_privileged_setting(&key, &value) {
                 // The workspace may be someone else's repository.
                 eprintln!(
@@ -70,9 +100,7 @@ pub fn configure() -> Result<Cli> {
                 continue;
             }
             if env::var_os(&key).is_none() {
-                unsafe {
-                    env::set_var(key, value);
-                }
+                set_startup_env(&key, value);
             }
         }
     } else if option("--config").is_some() {
@@ -98,24 +126,17 @@ pub fn configure() -> Result<Cli> {
                         if !matches!(value.as_str(), "read-only" | "workspace" | "trusted") {
                             bail!("permission must be read-only, workspace, or trusted");
                         }
-                        unsafe {
-                            env::set_var("NEMO_PERMISSION", value);
-                        }
+                        set_startup_env("SYN_CODER_PERMISSION", value);
                     }
-                    "--session-dir" => unsafe {
-                        env::set_var("NEMO_SESSION_DIR", value);
-                    },
-                    "--resume" => {
-                        cli.resume = Some(PathBuf::from(value));
-                        unsafe {
-                            env::set_var("NEMO_SESSION_DIR", value);
-                            env::set_var("NEMO_RESUME", "1");
-                        }
+                    "--session-dir" | "--resume" => {
+                        set_startup_env("SYN_CODER_SESSION_DIR", value);
+                        set_startup_env(
+                            "SYN_CODER_RESUME",
+                            if arg == "--resume" { "1" } else { "0" },
+                        );
                     }
                     "--prompt" => cli.prompt = Some(value.clone()),
-                    "--max-tokens" => unsafe {
-                        env::set_var("NEMO_MAX_TOKENS", value);
-                    },
+                    "--max-tokens" => set_startup_env("SYN_CODER_MAX_TOKENS", value),
                     _ => {}
                 }
             }
@@ -140,14 +161,24 @@ pub fn configure() -> Result<Cli> {
         }
         cli.arguments = positional;
     }
+    if matches!(cli.command.as_str(), "chat" | "run") {
+        cli.resume = match env::var("SYN_CODER_RESUME").as_deref().unwrap_or("") {
+            "" | "off" | "false" | "0" => false,
+            "on" | "true" | "1" => {
+                if env::var_os("SYN_CODER_SESSION_DIR").is_none_or(|dir| dir.is_empty()) {
+                    bail!("SYN_CODER_RESUME requires SYN_CODER_SESSION_DIR");
+                }
+                true
+            }
+            _ => bail!("SYN_CODER_RESUME must be on or off"),
+        };
+    }
     if cli.command == "run" {
-        if cli.prompt.is_none() && cli.resume.is_none() {
+        if cli.prompt.is_none() && !cli.resume {
             bail!("run requires --prompt or a positional prompt");
         }
-        unsafe {
-            env::set_var("NEMO_HEADLESS", "1");
-            env::set_var("NO_COLOR", "1");
-        }
+        set_startup_env("SYN_CODER_HEADLESS", "1");
+        set_startup_env("NO_COLOR", "1");
     }
     Ok(cli)
 }
@@ -157,13 +188,17 @@ pub fn configure() -> Result<Cli> {
 /// selected config file or the environment can.
 pub fn is_privileged_setting(key: &str, value: &str) -> bool {
     match key {
-        "NEMO_PERMISSION" => value == "trusted",
-        "NEMO_PYTHON_LSP" => !matches!(value.trim(), "" | "auto" | "off" | "0" | "false"),
-        "NEMO_PYTHON_LSP_COMMAND"
-        | "NEMO_LAUNCHER"
-        | "NEMO_LLAMA_SERVER"
-        | "NEMO_CLI"
-        | "NEMO_BASH" => true,
+        "SYN_CODER_PERMISSION" => value == "trusted",
+        "SYN_CODER_PYTHON_LSP" => !matches!(value.trim(), "" | "auto" | "off" | "0" | "false"),
+        "SYN_CODER_PYTHON_LSP_COMMAND"
+        | "SYN_CODER_CONFIG"
+        | "SYN_CODER_WORKSPACE"
+        | "SYN_CODER_LAUNCHER"
+        | "SYN_CODER_LLAMA_REPO"
+        | "SYN_CODER_VENDOR_DIR"
+        | "SYN_CODER_LLAMA_SERVER"
+        | "SYN_CODER_CLI"
+        | "SYN_CODER_BASH" => true,
         _ => false,
     }
 }
@@ -173,17 +208,25 @@ pub fn parse_config(text: &str) -> Result<Vec<(String, String)>> {
     for line in text.lines() {
         let line = line.trim();
         let line = line.strip_prefix("export ").unwrap_or(line);
-        if !line.starts_with("NEMO_") {
+        let Some(prefix) = [PREFIX, LEGACY_PREFIX]
+            .into_iter()
+            .find(|p| line.starts_with(p))
+        else {
             continue;
-        }
+        };
         let (key, raw) = line
             .split_once('=')
-            .context("NEMO config entries must be KEY=literal-value")?;
-        if !key
-            .bytes()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+            .context("SYN-Coder config entries must be KEY=literal-value")?;
+        let name = &key[prefix.len()..];
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
         {
-            bail!("invalid config key {key}");
+            bail!("invalid config key: expected an uppercase setting name");
+        }
+        if raw.contains('\0') {
+            bail!("invalid NUL byte in config value for {key}");
         }
         let value = if raw.starts_with(['\'', '"']) {
             if raw.len() < 2 || raw.as_bytes().last() != raw.as_bytes().first() {
@@ -199,7 +242,7 @@ pub fn parse_config(text: &str) -> Result<Vec<(String, String)>> {
 }
 
 pub fn base_url() -> String {
-    env::var("NEMO_BASE_URL")
+    env::var("SYN_CODER_BASE_URL")
         .unwrap_or_else(|_| crate::DEFAULT_BASE_URL.into())
         .trim_end_matches('/')
         .to_string()
@@ -213,7 +256,7 @@ pub fn request(
     url: &str,
 ) -> reqwest::RequestBuilder {
     let mut request = client.request(method, url);
-    if let Ok(key) = env::var("NEMO_API_KEY") {
+    if let Ok(key) = env::var("SYN_CODER_API_KEY") {
         request = request.bearer_auth(key);
     }
     request
@@ -224,10 +267,10 @@ pub async fn management(cli: &Cli) -> Result<bool> {
         "chat" | "run" => return Ok(false),
         "help" => {
             std::println!(
-                "NemoCode\n\n  nemocode [chat] --workspace PATH\n  nemocode run --workspace PATH --prompt TEXT [--permission read-only|workspace|trusted]\n  nemocode --resume SESSION_DIR [--prompt TEXT] run\n  nemocode doctor | status | config | bench\n  nemocode runtime install|start|update\n  nemocode model install|verify\n\nOptions: --config FILE --session-dir PATH --max-tokens N --json\nConfiguration precedence: CLI > environment > selected .env > defaults.\nWorkspace permission constrains native file paths; project checkers execute project code.\nUse read-only for untrusted repositories. Trusted mode enables arbitrary shell and Python."
+                "SYN-Coder\n\n  syn-coder [chat] --workspace PATH\n  syn-coder run --workspace PATH --prompt TEXT [--permission read-only|workspace|trusted]\n  syn-coder --resume SESSION_DIR [--prompt TEXT] run\n  syn-coder doctor | status | config | bench\n  syn-coder runtime install|start|update\n  syn-coder model install|verify\n\nOptions: --config FILE --session-dir PATH --max-tokens N --json\nConfiguration precedence: CLI > environment > selected .env > defaults.\nWorkspace permission constrains native file paths; project checkers execute project code.\nUse read-only for untrusted repositories. Trusted mode enables arbitrary shell and Python."
             );
         }
-        "version" => std::println!("nemocode {}", env!("CARGO_PKG_VERSION")),
+        "version" => std::println!("syn-coder {}", env!("CARGO_PKG_VERSION")),
         "config" => std::println!("{}", effective_config()),
         "status" => {
             let client = reqwest::Client::builder()
@@ -267,7 +310,8 @@ pub async fn management(cli: &Cli) -> Result<bool> {
                     ),
                 );
             }
-            let binary = env::var("NEMO_LLAMA_SERVER").unwrap_or_else(|_| "llama-server".into());
+            let binary =
+                env::var("SYN_CODER_LLAMA_SERVER").unwrap_or_else(|_| "llama-server".into());
             let mut cmd = Command::new(&binary);
             cmd.arg("--list-devices");
             let devices = crate::process::run(cmd, None, Duration::from_secs(10))
@@ -312,50 +356,50 @@ pub async fn management(cli: &Cli) -> Result<bool> {
 }
 
 fn launcher() -> Result<PathBuf> {
-    if let Some(path) = env::var_os("NEMO_LAUNCHER") {
+    if let Some(path) = env::var_os("SYN_CODER_LAUNCHER") {
         return Ok(path.into());
     }
     let exe = env::current_exe()?;
     let packaged = exe
         .parent()
         .context("executable parent")?
-        .join("../libexec/nemocode/start-nemo.sh");
+        .join("../libexec/syn-coder/start-syn-coder.sh");
     if packaged.is_file() {
         return Ok(packaged);
     }
-    let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("start-nemo.sh");
+    let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("start-syn-coder.sh");
     if local.is_file() {
         return Ok(local);
     }
-    bail!("runtime launcher not installed; set NEMO_LAUNCHER or install the release bundle")
+    bail!("runtime launcher not installed; set SYN_CODER_LAUNCHER or install the release bundle")
 }
 
 pub fn effective_config() -> Value {
     let mut values = serde_json::Map::new();
     for (name, default) in [
-        ("NEMO_BASE_URL", crate::DEFAULT_BASE_URL),
-        ("NEMO_MODEL", crate::DEFAULT_MODEL),
-        ("NEMO_CTX", "16384"),
-        ("NEMO_MAX_TOKENS", "4096"),
-        ("NEMO_TASK_TOKENS", "16384"),
-        ("NEMO_TASK_TIMEOUT_SECS", "900"),
-        ("NEMO_PERMISSION", crate::DEFAULT_PERMISSION),
-        ("NEMO_GPU_LAYERS", "auto"),
-        ("NEMO_UBATCH", "512"),
-        ("NEMO_TEMPERATURE", "0.6"),
-        ("NEMO_TOP_P", "0.95"),
-        ("NEMO_TOP_K", "20"),
-        ("NEMO_SEED", "-1"),
-        ("NEMO_THINKING", "off"),
-        ("NEMO_THREADS", "runtime default"),
-        ("NEMO_BATCH", "2048"),
-        ("NEMO_PARALLEL", "1"),
-        ("NEMO_CACHE_TYPE_K", "q8_0"),
-        ("NEMO_CACHE_TYPE_V", "q8_0"),
-        ("NEMO_FLASH_ATTN", "on"),
-        ("NEMO_TOOL_ROUNDS", "32"),
+        ("SYN_CODER_BASE_URL", crate::DEFAULT_BASE_URL),
+        ("SYN_CODER_MODEL", crate::DEFAULT_MODEL),
+        ("SYN_CODER_CTX", "16384"),
+        ("SYN_CODER_MAX_TOKENS", "4096"),
+        ("SYN_CODER_TASK_TOKENS", "16384"),
+        ("SYN_CODER_TASK_TIMEOUT_SECS", "900"),
+        ("SYN_CODER_PERMISSION", crate::DEFAULT_PERMISSION),
+        ("SYN_CODER_GPU_LAYERS", "auto"),
+        ("SYN_CODER_UBATCH", "512"),
+        ("SYN_CODER_TEMPERATURE", "0.6"),
+        ("SYN_CODER_TOP_P", "0.95"),
+        ("SYN_CODER_TOP_K", "20"),
+        ("SYN_CODER_SEED", "-1"),
+        ("SYN_CODER_THINKING", "off"),
+        ("SYN_CODER_THREADS", "runtime default"),
+        ("SYN_CODER_BATCH", "2048"),
+        ("SYN_CODER_PARALLEL", "1"),
+        ("SYN_CODER_CACHE_TYPE_K", "q8_0"),
+        ("SYN_CODER_CACHE_TYPE_V", "q8_0"),
+        ("SYN_CODER_FLASH_ATTN", "on"),
+        ("SYN_CODER_TOOL_ROUNDS", "32"),
         (
-            "NEMO_CONTEXT_BUDGET",
+            "SYN_CODER_CONTEXT_BUDGET",
             "derived from context and output reserve",
         ),
     ] {
@@ -388,7 +432,7 @@ async fn benchmark() -> Result<()> {
         ),
     ] {
         let start = Instant::now();
-        let response = request(&client,reqwest::Method::POST,&format!("{}/chat/completions",base_url())).json(&json!({"model":env::var("NEMO_MODEL").unwrap_or_else(|_|crate::DEFAULT_MODEL.into()),"messages":[{"role":"user","content":prompt}],"max_tokens":128,"temperature":0.0,"seed":42,"stream":false,"chat_template_kwargs":chat_template_kwargs()?})).send().await?;
+        let response = request(&client,reqwest::Method::POST,&format!("{}/chat/completions",base_url())).json(&json!({"model":env::var("SYN_CODER_MODEL").unwrap_or_else(|_|crate::DEFAULT_MODEL.into()),"messages":[{"role":"user","content":prompt}],"max_tokens":128,"temperature":0.0,"seed":42,"stream":false,"chat_template_kwargs":chat_template_kwargs()?})).send().await?;
         let status = response.status();
         let body: Value = response.json().await?;
         if !status.is_success() {

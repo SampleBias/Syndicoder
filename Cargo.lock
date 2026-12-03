@@ -557,7 +557,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nemocode"
+name = "syn-coder"
 version = "0.1.0"
 dependencies = [
  "anyhow",

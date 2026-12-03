@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 import sys
 
-spec = importlib.util.spec_from_file_location("nemo_eval", Path(__file__).resolve().parents[1] / "evals/run.py")
+spec = importlib.util.spec_from_file_location("syn_coder_eval", Path(__file__).resolve().parents[1] / "evals/run.py")
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 

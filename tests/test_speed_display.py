@@ -1,4 +1,4 @@
-"""Optional interactive spinner test; set NEMO_TEST_CLI to the built binary."""
+"""Optional interactive spinner test; set SYN_CODER_TEST_CLI to the built binary."""
 import json
 import os
 from pathlib import Path
@@ -11,10 +11,10 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-CLI = os.environ.get("NEMO_TEST_CLI")
+CLI = os.environ.get("SYN_CODER_TEST_CLI")
 
 
-@unittest.skipIf(os.name == "nt" or not CLI, "set NEMO_TEST_CLI on a POSIX system")
+@unittest.skipIf(os.name == "nt" or not CLI, "set SYN_CODER_TEST_CLI on a POSIX system")
 class SpeedDisplayTests(unittest.TestCase):
     def test_thinking_shows_previous_generation_speed(self):
         import pty
@@ -59,10 +59,10 @@ class SpeedDisplayTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 workspace = Path(directory) / "workspace"
                 workspace.mkdir()
-                env = {k: v for k, v in os.environ.items() if not k.startswith("NEMO_")}
-                env.update(NEMO_BASE_URL=f"http://127.0.0.1:{server.server_port}/v1",
-                           NEMO_CTX="8192", NEMO_MAX_TOKENS="512",
-                           NEMO_SESSION_DIR=str(Path(directory) / "session"), NEMO_PYTHON_LSP="off")
+                env = {k: v for k, v in os.environ.items() if not k.startswith(("SYN_CODER_", "NEMO_"))}
+                env.update(SYN_CODER_BASE_URL=f"http://127.0.0.1:{server.server_port}/v1",
+                           SYN_CODER_CTX="8192", SYN_CODER_MAX_TOKENS="512",
+                           SYN_CODER_SESSION_DIR=str(Path(directory) / "session"), SYN_CODER_PYTHON_LSP="off")
                 master, slave = pty.openpty()
                 process = subprocess.Popen([CLI, "--workspace", str(workspace)], stdin=slave,
                                            stdout=slave, stderr=slave, env=env)

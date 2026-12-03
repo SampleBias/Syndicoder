@@ -95,6 +95,10 @@ impl Mock {
                         .push(serde_json::from_slice(&bytes[end..end + length]).unwrap());
                     (404, "application/json", "{}".to_string())
                 } else if headers.starts_with("post /v1/chat/completions ") {
+                    assert!(
+                        headers.lines().any(|line| line
+                            == concat!("user-agent: syn-coder/", env!("CARGO_PKG_VERSION")))
+                    );
                     requests.push(serde_json::from_slice(&bytes[end..end + length]).unwrap());
                     let delta = completions
                         .get(index)
@@ -150,12 +154,12 @@ impl Drop for Mock {
 
 fn temp() -> std::path::PathBuf {
     let p = std::env::temp_dir().join(format!(
-        "nemo-integration-{}-{}",
+        "syn-coder-integration-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir_all(&p).unwrap();
-    // Compare against the spelling NemoCode reports: the canonical path, minus
+    // Compare against the spelling SYN-Coder reports: the canonical path, minus
     // the verbatim prefix Windows adds (the temp directory can be a short name).
     let resolved = p.canonicalize().unwrap();
     match resolved
@@ -166,6 +170,19 @@ fn temp() -> std::path::PathBuf {
         None => resolved,
     }
 }
+fn cli() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_syn-coder"));
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_str()
+            .is_some_and(|key| key.starts_with("NEMO_") || key.starts_with("SYN_CODER_"))
+        {
+            command.env_remove(key);
+        }
+    }
+    command
+}
+
 fn run(mock: &Mock, root: &std::path::Path, permission: &str) -> std::process::Output {
     run_with_session(mock, root, permission, &root.join("session"))
 }
@@ -176,7 +193,7 @@ fn run_with_session(
     permission: &str,
     session: &std::path::Path,
 ) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_nemocode"))
+    cli()
         .args([
             "run",
             "--workspace",
@@ -188,11 +205,11 @@ fn run_with_session(
             "--prompt",
             "Complete the requested change",
         ])
-        .env("NEMO_BASE_URL", &mock.url)
-        .env("NEMO_TASK_TIMEOUT_SECS", "30")
-        .env("NEMO_CTX", "8192")
-        .env("NEMO_MAX_TOKENS", "1024")
-        .env("NEMO_PYTHON_LSP", "off")
+        .env("SYN_CODER_BASE_URL", &mock.url)
+        .env("SYN_CODER_TASK_TIMEOUT_SECS", "30")
+        .env("SYN_CODER_CTX", "8192")
+        .env("SYN_CODER_MAX_TOKENS", "1024")
+        .env("SYN_CODER_PYTHON_LSP", "off")
         .output()
         .unwrap()
 }
@@ -205,6 +222,118 @@ fn tool(name: &str, arguments: Value) -> Value {
 fn response(output: &std::process::Output) -> Value {
     serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)))
+}
+
+#[test]
+fn help_and_version_advertise_syn_coder() {
+    let root = temp();
+    let help = cli().current_dir(&root).arg("--help").output().unwrap();
+    assert!(help.status.success());
+    let usage = String::from_utf8(help.stdout).unwrap();
+    assert!(usage.starts_with("SYN-Coder\n"));
+    assert!(usage.contains("syn-coder run"));
+    let version = cli().current_dir(&root).arg("--version").output().unwrap();
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap().trim(),
+        concat!("syn-coder ", env!("CARGO_PKG_VERSION"))
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn config_aliases_obey_cli_environment_and_file_precedence() {
+    let root = temp();
+    let workspace = root.join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    let selected = root.join("settings.env");
+    let contents = "NEMO_MODEL=old-file\nSYN_CODER_MODEL=new-file\nNEMO_CTX=111\nSYN_CODER_TOP_K=12\nNEMO_TOP_K=11\nSYN_CODER_TOP_K=13\nSYN_CODER_MAX_TOKENS=128\nSYN_CODER_THREADS=4\n";
+    fs::write(&selected, contents).unwrap();
+    fs::write(workspace.join(".env"), "SYN_CODER_MODEL=wrong-file\n").unwrap();
+    let mut cmd = cli();
+    cmd.current_dir(&root)
+        .arg("config")
+        .env("NEMO_WORKSPACE", "workspace")
+        .env("NEMO_CONFIG", "settings.env");
+    let file = response(&cmd.output().unwrap());
+    assert_eq!(file["SYN_CODER_MODEL"], "new-file");
+    assert_eq!(file["SYN_CODER_TOP_K"], "12");
+    assert_eq!(file["SYN_CODER_CTX"], "111");
+    assert!(
+        file.as_object()
+            .unwrap()
+            .keys()
+            .all(|name| !name.starts_with("NEMO_"))
+    );
+    cmd.env("NEMO_MODEL", "old-env")
+        .env("SYN_CODER_MAX_TOKENS", "256")
+        .env("SYN_CODER_THREADS", "");
+    let old = response(&cmd.output().unwrap());
+    assert_eq!(old["SYN_CODER_MODEL"], "old-env");
+    assert_eq!(old["SYN_CODER_MAX_TOKENS"], "256");
+    assert_eq!(old["SYN_CODER_THREADS"], "");
+    cmd.env("SYN_CODER_MODEL", "new-env")
+        .args(["--max-tokens", "512"]);
+    let canonical = response(&cmd.output().unwrap());
+    assert_eq!(canonical["SYN_CODER_MODEL"], "new-env");
+    assert_eq!(canonical["SYN_CODER_MAX_TOKENS"], "512");
+    assert_eq!(fs::read_to_string(&selected).unwrap(), contents);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn implicit_files_cannot_select_executables_or_config_with_either_spelling() {
+    let root = temp();
+    for prefix in ["NEMO_", "SYN_CODER_"] {
+        let mut settings = String::from("NEMO_PERMISSION=read-only\n");
+        for (key, value) in [
+            ("PERMISSION", "trusted"),
+            ("PYTHON_LSP", "custom"),
+            ("PYTHON_LSP_COMMAND", "unused"),
+            ("LAUNCHER", "unused"),
+            ("LLAMA_SERVER", "unused"),
+            ("LLAMA_REPO", "example/runtime"),
+            ("CLI", "unused"),
+            ("BASH", "unused"),
+            ("CONFIG", "unused.env"),
+            ("WORKSPACE", "unused"),
+            ("VENDOR_DIR", "unused"),
+        ] {
+            settings.push_str(&format!("{prefix}{key}={value}\n"));
+        }
+        fs::write(root.join(".env"), &settings).unwrap();
+        let output = cli().current_dir(&root).arg("config").output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(response(&output)["SYN_CODER_PERMISSION"], "read-only");
+        let warnings = String::from_utf8(output.stderr).unwrap();
+        for key in [
+            "PERMISSION",
+            "PYTHON_LSP",
+            "PYTHON_LSP_COMMAND",
+            "LAUNCHER",
+            "LLAMA_SERVER",
+            "LLAMA_REPO",
+            "CLI",
+            "BASH",
+            "CONFIG",
+            "WORKSPACE",
+            "VENDOR_DIR",
+        ] {
+            assert!(
+                warnings.contains(&format!("Ignoring SYN_CODER_{key} from")),
+                "{warnings}"
+            );
+        }
+        let explicit = cli()
+            .current_dir(&root)
+            .args(["config", "--config", ".env"])
+            .output()
+            .unwrap();
+        assert!(explicit.status.success());
+        assert!(explicit.stderr.is_empty());
+        assert_eq!(fs::read_to_string(root.join(".env")).unwrap(), settings);
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -371,14 +500,14 @@ fn model_navigation_retains_workspace_boundary_across_resume() {
         tool("change_directory", json!({"path":".."})),
         json!({"content":"Resumed."}),
     ]);
-    let output = Command::new(env!("CARGO_BIN_EXE_nemocode"))
+    let output = cli()
         .args(["run", "--workspace"])
         .arg(&root)
         .arg("--resume")
         .arg(root.join("session"))
-        .env("NEMO_BASE_URL", &mock.url)
-        .env("NEMO_PYTHON_LSP", "off")
-        .env("NEMO_TASK_TIMEOUT_SECS", "30")
+        .env("SYN_CODER_BASE_URL", &mock.url)
+        .env("SYN_CODER_PYTHON_LSP", "off")
+        .env("SYN_CODER_TASK_TIMEOUT_SECS", "30")
         .output()
         .unwrap();
     assert!(
@@ -390,6 +519,114 @@ fn model_navigation_retains_workspace_boundary_across_resume() {
     let journal = fs::read_to_string(root.join("session/events.jsonl")).unwrap();
     assert!(!journal.contains("permission_denied"));
     mock.finish();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn new_sessions_use_syn_coder_and_legacy_sessions_resume_in_place() {
+    let root = temp();
+    let workspace = root.join("work");
+    fs::create_dir(&workspace).unwrap();
+    let state = root.join("state");
+    let mock = Mock::new(vec![
+        json!({"content":"New session."}),
+        json!({"content":"Resumed session."}),
+        json!({"content":"Resumed again."}),
+    ]);
+    let command = || {
+        let mut cmd = cli();
+        cmd.arg("run")
+            .arg("--workspace")
+            .arg(&workspace)
+            .args(["--permission", "read-only"])
+            .env("XDG_STATE_HOME", &state)
+            .env("NEMO_BASE_URL", &mock.url)
+            .env("SYN_CODER_PYTHON_LSP", "off");
+        cmd
+    };
+    let first = command()
+        .args(["--prompt", "Remember my goal"])
+        .output()
+        .unwrap();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let fresh = std::path::PathBuf::from(response(&first)["session"].as_str().unwrap());
+    assert_eq!(fresh.parent().unwrap(), state.join("syn-coder/sessions"));
+    let original_checkpoint = fs::read(fresh.join("checkpoint.json")).unwrap();
+    let legacy = state.join("nemocode/sessions/old session");
+    fs::create_dir_all(&legacy).unwrap();
+    let mut fixture: Value = serde_json::from_slice(&original_checkpoint).unwrap();
+    fixture["history"][0]["content"] =
+        "You are NemoCode, a local Python-first coding agent. Historical instructions.".into();
+    let fixture = serde_json::to_vec(&fixture).unwrap();
+    fs::write(legacy.join("checkpoint.json"), &fixture).unwrap();
+    let old_journal = b"{\"kind\":\"old_session_record\"}\n";
+    fs::write(legacy.join("events.jsonl"), old_journal).unwrap();
+
+    let denied = command()
+        .env("NEMO_RESUME", "1")
+        .arg("--session-dir")
+        .arg(&legacy)
+        .args(["--prompt", "new"])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(!legacy.join("session.lock").exists());
+    assert_eq!(fs::read(legacy.join("checkpoint.json")).unwrap(), fixture);
+    assert_eq!(fs::read(legacy.join("events.jsonl")).unwrap(), old_journal);
+    let missing = root.join("missing-session");
+    let absent = command().arg("--resume").arg(&missing).output().unwrap();
+    assert!(!absent.status.success());
+    assert!(!missing.exists());
+    let resumed = command().arg("--resume").arg(&legacy).output().unwrap();
+    assert!(
+        resumed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&resumed.stderr)
+    );
+    assert_eq!(response(&resumed)["session"], legacy.to_str().unwrap());
+    let via_env = command()
+        .env("NEMO_RESUME", "1")
+        .env("NEMO_SESSION_DIR", &legacy)
+        .output()
+        .unwrap();
+    assert!(
+        via_env.status.success(),
+        "{}",
+        String::from_utf8_lossy(&via_env.stderr)
+    );
+    assert_eq!(response(&via_env)["session"], legacy.to_str().unwrap());
+    let transcript: Value =
+        serde_json::from_slice(&fs::read(legacy.join("checkpoint.json")).unwrap()).unwrap();
+    assert!(
+        transcript["history"][0]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("You are NemoCode,")
+    );
+    assert!(
+        fs::read(legacy.join("events.jsonl"))
+            .unwrap()
+            .starts_with(old_journal)
+    );
+    assert_eq!(
+        fs::read(fresh.join("checkpoint.json")).unwrap(),
+        original_checkpoint
+    );
+    assert_eq!(fs::read_dir(fresh.parent().unwrap()).unwrap().count(), 1);
+    let requests = mock.finish();
+    assert_eq!(requests.len(), 3);
+    for request in requests {
+        assert!(
+            request["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("You are SYN-Coder,")
+        );
+    }
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -603,7 +840,7 @@ fn default_permission_allows_agent_shell_commands() {
         ),
         json!({"content":"Created the directory."}),
     ]);
-    let output = Command::new(env!("CARGO_BIN_EXE_nemocode"))
+    let output = cli()
         .args([
             "run",
             "--workspace",
@@ -613,14 +850,14 @@ fn default_permission_allows_agent_shell_commands() {
             "--prompt",
             "Create a directory",
         ])
-        .env_remove("NEMO_PERMISSION")
-        .env_remove("NEMO_CONFIG")
-        .env_remove("NEMO_RESUME")
-        .env("NEMO_BASE_URL", &mock.url)
-        .env("NEMO_TASK_TIMEOUT_SECS", "30")
-        .env("NEMO_CTX", "8192")
-        .env("NEMO_MAX_TOKENS", "1024")
-        .env("NEMO_PYTHON_LSP", "off")
+        .env_remove("SYN_CODER_PERMISSION")
+        .env_remove("SYN_CODER_CONFIG")
+        .env_remove("SYN_CODER_RESUME")
+        .env("SYN_CODER_BASE_URL", &mock.url)
+        .env("SYN_CODER_TASK_TIMEOUT_SECS", "30")
+        .env("SYN_CODER_CTX", "8192")
+        .env("SYN_CODER_MAX_TOKENS", "1024")
+        .env("SYN_CODER_PYTHON_LSP", "off")
         .output()
         .unwrap();
     assert!(
@@ -829,16 +1066,16 @@ fn git_retrieval_fallback_does_not_read_symlinks_outside_workspace() {
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
-    let result = Command::new(env!("CARGO_BIN_EXE_nemocode"))
+    let result = cli()
         .args(["run", "--workspace"])
         .arg(&workspace)
         .arg("--session-dir")
         .arg(root.join("session"))
         .args(["--permission", "read-only", "--prompt", "Search for needle"])
         .env("PATH", std::env::join_paths(paths).unwrap())
-        .env("NEMO_BASE_URL", &mock.url)
-        .env("NEMO_TASK_TIMEOUT_SECS", "30")
-        .env("NEMO_PYTHON_LSP", "off")
+        .env("SYN_CODER_BASE_URL", &mock.url)
+        .env("SYN_CODER_TASK_TIMEOUT_SECS", "30")
+        .env("SYN_CODER_PYTHON_LSP", "off")
         .output()
         .unwrap();
     assert!(
@@ -972,7 +1209,7 @@ fn no_header_server_is_bounded_by_task_deadline() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let start = Instant::now();
-    let result = Command::new(env!("CARGO_BIN_EXE_nemocode"))
+    let result = cli()
         .args([
             "run",
             "--workspace",
@@ -982,8 +1219,8 @@ fn no_header_server_is_bounded_by_task_deadline() {
             "--prompt",
             "test",
         ])
-        .env("NEMO_BASE_URL", format!("http://{address}/v1"))
-        .env("NEMO_TASK_TIMEOUT_SECS", "1")
+        .env("SYN_CODER_BASE_URL", format!("http://{address}/v1"))
+        .env("SYN_CODER_TASK_TIMEOUT_SECS", "1")
         .output()
         .unwrap();
     assert!(!result.status.success());

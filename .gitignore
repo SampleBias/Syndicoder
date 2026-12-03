@@ -2,9 +2,11 @@
 /models
 /.vendor
 .env
+.syn-coder-server.log
 .nemocode-server.log
 *.partial
 **/*.gguf
 /dist
+/.syn-coder
 /.nemocode
 **/__pycache__/

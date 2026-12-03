@@ -1,27 +1,27 @@
-//! NemoCode — Python-first local coding-agent harness
+//! SYN-Coder — Python-first local coding-agent harness
 //!
-//! Runs against a local OpenAI-compatible llama.cpp server. `start-nemo.sh` picks
+//! Runs against a local OpenAI-compatible llama.cpp server. `start-syn-coder.sh` picks
 //! a GGUF sized for the machine (see the model presets in the README); any model
 //! whose chat template supports tool calling can be served instead.
 //!
 //! Environment variables:
-//!   NEMO_BASE_URL              optional, default: http://127.0.0.1:8080/v1
-//!   NEMO_MODEL                 optional, default: Qwen3.5-4B-Q4_K_M (label sent to the server)
-//!   NEMO_API_KEY               optional, default: local (llama-server ignores unless configured)
-//!   NEMO_MAX_TOKENS            optional, default: 4096
-//!   NEMO_MAX_CONTINUATIONS     optional, default: 2 (auto-resume when output hits max_tokens)
-//!   NEMO_TOOL_ROUNDS           optional, default: 32
-//!   NEMO_CONTEXT_BUDGET        optional, default: NEMO_CTX - NEMO_MAX_TOKENS - 512 (prompt tokens)
-//!   NEMO_CTX                   optional, default: 16384 (server context; used for budget default)
-//!   NEMO_SSE_IDLE_TIMEOUT_SECS optional, default: 300 (abort if SSE stalls; 0 = wait forever)
-//!   NEMO_PYTHON_LSP            optional, default: auto (auto|off|/path/or/command)
-//!   NEMO_PYTHON_LSP_COMMAND    optional override for the language-server command
+//!   SYN_CODER_BASE_URL              optional, default: http://127.0.0.1:8080/v1
+//!   SYN_CODER_MODEL                 optional, default: Qwen3.5-4B-Q4_K_M (label sent to the server)
+//!   SYN_CODER_API_KEY               optional, default: local (llama-server ignores unless configured)
+//!   SYN_CODER_MAX_TOKENS            optional, default: 4096
+//!   SYN_CODER_MAX_CONTINUATIONS     optional, default: 2 (auto-resume when output hits max_tokens)
+//!   SYN_CODER_TOOL_ROUNDS           optional, default: 32
+//!   SYN_CODER_CONTEXT_BUDGET        optional, default: SYN_CODER_CTX - SYN_CODER_MAX_TOKENS - 512 (prompt tokens)
+//!   SYN_CODER_CTX                   optional, default: 16384 (server context; used for budget default)
+//!   SYN_CODER_SSE_IDLE_TIMEOUT_SECS optional, default: 300 (abort if SSE stalls; 0 = wait forever)
+//!   SYN_CODER_PYTHON_LSP            optional, default: auto (auto|off|/path/or/command)
+//!   SYN_CODER_PYTHON_LSP_COMMAND    optional override for the language-server command
 
 macro_rules! println {
-    ($($arg:tt)*) => { if std::env::var_os("NEMO_HEADLESS").is_some() { std::eprintln!($($arg)*); } else { std::println!($($arg)*); } };
+    ($($arg:tt)*) => { if std::env::var_os("SYN_CODER_HEADLESS").is_some() { std::eprintln!($($arg)*); } else { std::println!($($arg)*); } };
 }
 macro_rules! print {
-    ($($arg:tt)*) => { if std::env::var_os("NEMO_HEADLESS").is_some() { std::eprint!($($arg)*); } else { std::print!($($arg)*); } };
+    ($($arg:tt)*) => { if std::env::var_os("SYN_CODER_HEADLESS").is_some() { std::eprint!($($arg)*); } else { std::print!($($arg)*); } };
 }
 
 mod context;
@@ -75,7 +75,7 @@ const MAX_LIST_DIRECTORY_ENTRIES: usize = 500;
 const DEFAULT_PERMISSION: &str = "trusted";
 const DEFAULT_MAX_TOKENS: u64 = 4_096;
 const DEFAULT_MAX_CONTINUATIONS: usize = 2;
-/// Fallback when `NEMO_CTX` is unset; matches `start-nemo.sh` default.
+/// Fallback when `SYN_CODER_CTX` is unset; matches `start-syn-coder.sh` default.
 const DEFAULT_SERVER_CTX_TOKENS: u32 = 16_384;
 /// Keep prompt under server `n_ctx`. Chat templates + tool wiring inflate token
 /// counts well beyond raw JSON, so leave a large cushion.
@@ -90,16 +90,14 @@ const HTTP_CONNECT_TIMEOUT_SECS: u64 = 10;
 const MAX_STREAMED_TOOL_CALLS: usize = 8;
 /// Abort SSE early if accumulated tool-call argument JSON exceeds this size.
 const MAX_STREAMED_TOOL_ARGS_BYTES: usize = 24 * 1024;
-const INTERRUPT_GUIDANCE_PREFIX: &str = "[NemoCode interrupt guidance] The user pressed Ctrl+I to steer you. Treat this as higher priority than your previous plan. Adjust course and continue the task:";
+const INTERRUPT_GUIDANCE_PREFIX: &str = "[SYN-Coder interrupt guidance] The user pressed Ctrl+I to steer you. Treat this as higher priority than your previous plan. Adjust course and continue the task:";
 
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080/v1";
 const DEFAULT_MODEL: &str = "Qwen3.5-4B-Q4_K_M";
 
-const BANNER: &str = r#"┳┓┏┓┳┳┓┏┓┏┓┏┓┳┓┏┓
-┃┃┣ ┃┃┃┃┃┃ ┃┃┃┃┣ 
-┛┗┗┛┛ ┗┗┛┗┛┗┛┻┛┗┛"#;
+const BANNER: &str = include_str!("../templates/syn-coder-banner.txt");
 
-const SYSTEM_PROMPT: &str = r#"You are NemoCode, a local Python-first coding agent. Complete the user's task using the available tools.
+const SYSTEM_PROMPT: &str = r#"You are SYN-Coder, a local Python-first coding agent. Complete the user's task using the available tools.
 
 Workflow:
 - When the user names a file, read it directly. Search or list directories only when you need to locate relevant code.
@@ -168,7 +166,7 @@ impl InterruptHandle {
         let listener_requested = requested.clone();
         let listener_stop = stop_listener.clone();
 
-        if !io::stdin().is_terminal() || env::var_os("NEMO_HEADLESS").is_some() {
+        if !io::stdin().is_terminal() || env::var_os("SYN_CODER_HEADLESS").is_some() {
             return Ok(Self {
                 requested,
                 stop_listener,
@@ -237,7 +235,7 @@ impl InterruptHandle {
             return Ok(());
         }
 
-        if !io::stdin().is_terminal() || env::var_os("NEMO_HEADLESS").is_some() {
+        if !io::stdin().is_terminal() || env::var_os("SYN_CODER_HEADLESS").is_some() {
             return Ok(());
         }
         self.stop_listener.store(false, Ordering::Relaxed);
@@ -264,7 +262,7 @@ impl InterruptHandle {
     }
 
     fn prompt_guidance(&mut self, workspace_cwd: &Path) -> Result<Option<String>> {
-        if env::var_os("NEMO_HEADLESS").is_some() {
+        if env::var_os("SYN_CODER_HEADLESS").is_some() {
             bail!("task cancelled");
         }
         self.pause()?;
@@ -421,7 +419,7 @@ fn is_read_only_tool(name: &str) -> bool {
     )
 }
 
-struct NemoCode {
+struct SynCoder {
     client: Client,
     api_key: String,
     endpoint: String,
@@ -458,71 +456,74 @@ struct NemoCode {
     progress: progress::Progress,
 }
 
-impl NemoCode {
-    fn from_env() -> Result<Self> {
-        if let Some(path) = env::var_os("NEMO_SESSION_DIR")
-            && PathBuf::from(path).join("checkpoint.json").exists()
-            && env::var_os("NEMO_RESUME").is_none()
-        {
-            bail!("session already exists; use --resume to continue it");
-        }
+impl SynCoder {
+    fn from_env(resume: bool) -> Result<Self> {
+        let session_dir = env::var_os("SYN_CODER_SESSION_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(session::default_directory);
         let launch_directory = env::current_dir().context("determine workspace")?;
         let project_root = platform::canonical(&launch_directory)?;
         // The same directory in its canonical spelling, so paths built from it
         // stay inside `project_root` when the launch path used a link or alias.
         let workspace_cwd = project_root.clone();
-        let permission = env::var("NEMO_PERMISSION").unwrap_or_else(|_| DEFAULT_PERMISSION.into());
+        let permission =
+            env::var("SYN_CODER_PERMISSION").unwrap_or_else(|_| DEFAULT_PERMISSION.into());
         if !matches!(permission.as_str(), "read-only" | "workspace" | "trusted") {
-            bail!("NEMO_PERMISSION must be read-only, workspace, or trusted");
+            bail!("SYN_CODER_PERMISSION must be read-only, workspace, or trusted");
         }
 
-        let base_url = env::var("NEMO_BASE_URL").unwrap_or_else(|_| DEFAULT_BASE_URL.to_string());
+        let base_url =
+            env::var("SYN_CODER_BASE_URL").unwrap_or_else(|_| DEFAULT_BASE_URL.to_string());
         let endpoint = format!("{}/chat/completions", base_url.trim_end_matches('/'));
 
-        let model = env::var("NEMO_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.to_string());
-        let api_key = env::var("NEMO_API_KEY").unwrap_or_else(|_| "local".to_string());
+        let model = env::var("SYN_CODER_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.to_string());
+        let api_key = env::var("SYN_CODER_API_KEY").unwrap_or_else(|_| "local".to_string());
 
-        let max_tokens = env::var("NEMO_MAX_TOKENS")
+        let max_tokens = env::var("SYN_CODER_MAX_TOKENS")
             .ok()
             .map(|value| value.parse::<u64>())
             .transpose()
-            .context("NEMO_MAX_TOKENS must be a positive integer")?
+            .context("SYN_CODER_MAX_TOKENS must be a positive integer")?
             .unwrap_or(DEFAULT_MAX_TOKENS);
 
-        let max_continuations = env::var("NEMO_MAX_CONTINUATIONS")
+        let max_continuations = env::var("SYN_CODER_MAX_CONTINUATIONS")
             .ok()
             .map(|value| value.parse::<usize>())
             .transpose()
-            .context("NEMO_MAX_CONTINUATIONS must be a non-negative integer")?
+            .context("SYN_CODER_MAX_CONTINUATIONS must be a non-negative integer")?
             .unwrap_or(DEFAULT_MAX_CONTINUATIONS);
 
-        let max_tool_rounds = env::var("NEMO_TOOL_ROUNDS")
+        let max_tool_rounds = env::var("SYN_CODER_TOOL_ROUNDS")
             .ok()
             .map(|value| value.parse::<usize>())
             .transpose()
-            .context("NEMO_TOOL_ROUNDS must be a positive integer")?
+            .context("SYN_CODER_TOOL_ROUNDS must be a positive integer")?
             .unwrap_or(32);
 
         if max_tokens == 0 {
-            bail!("NEMO_MAX_TOKENS must be greater than zero");
+            bail!("SYN_CODER_MAX_TOKENS must be greater than zero");
         }
         if max_tool_rounds == 0 {
-            bail!("NEMO_TOOL_ROUNDS must be greater than zero");
+            bail!("SYN_CODER_TOOL_ROUNDS must be greater than zero");
         }
 
         let (server_ctx, context_token_budget) = resolve_context_token_budget()?;
 
-        let sse_idle_timeout_secs = env::var("NEMO_SSE_IDLE_TIMEOUT_SECS")
+        let sse_idle_timeout_secs = env::var("SYN_CODER_SSE_IDLE_TIMEOUT_SECS")
             .ok()
             .map(|value| value.parse::<u64>())
             .transpose()
-            .context("NEMO_SSE_IDLE_TIMEOUT_SECS must be a non-negative integer")?
+            .context("SYN_CODER_SSE_IDLE_TIMEOUT_SECS must be a non-negative integer")?
             .unwrap_or(DEFAULT_SSE_IDLE_TIMEOUT_SECS);
 
         // Local llama-server streams can run for minutes (4096 tokens @ ~25 t/s).
         // Avoid request timeouts, stale keep-alive reuse, and HTTP/2 framing surprises.
         let client = Client::builder()
-            .user_agent("nemocode/0.1")
+            .user_agent(concat!(
+                env!("CARGO_PKG_NAME"),
+                "/",
+                env!("CARGO_PKG_VERSION")
+            ))
             .connect_timeout(Duration::from_secs(HTTP_CONNECT_TIMEOUT_SECS))
             // No overall request timeout: local generations can exceed several minutes.
             .pool_max_idle_per_host(0)
@@ -552,18 +553,17 @@ impl NemoCode {
             python_lsp: lsp::PythonLspClient::from_env(),
             tools: tools_for_permission(&permission),
             task: session::Task::default(),
-            session: session::Session::open(
-                env::var_os("NEMO_SESSION_DIR")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(session::default_directory),
-            )?,
+            session: session::Session::for_run(session_dir, resume)?,
             pending: Vec::new(),
             permission,
             read_revisions: HashMap::new(),
             task_started: Instant::now(),
             generated_tokens: 0,
-            task_token_limit: runtime::env_u64("NEMO_TASK_TOKENS", 16384)?,
-            task_timeout: Duration::from_secs(runtime::env_u64("NEMO_TASK_TIMEOUT_SECS", 900)?),
+            task_token_limit: runtime::env_u64("SYN_CODER_TASK_TOKENS", 16384)?,
+            task_timeout: Duration::from_secs(runtime::env_u64(
+                "SYN_CODER_TASK_TIMEOUT_SECS",
+                900,
+            )?),
             measured_tokens: None,
             last_output_speed: None,
             calibrated: false,
@@ -1148,7 +1148,19 @@ impl NemoCode {
     fn messages_for_request(&mut self) -> Vec<Value> {
         self.conversation_history =
             sanitize_conversation_messages(std::mem::take(&mut self.conversation_history));
-        self.conversation_history.clone()
+        let mut messages = self.conversation_history.clone();
+        // Resumed transcripts keep their historical text; change only the live agent identity.
+        if let Some(first) = messages.first_mut()
+            && first["role"] == "system"
+            && let Some(prompt) = first["content"].as_str()
+            && let Some(rest) =
+                prompt.strip_prefix("You are NemoCode, a local Python-first coding agent.")
+        {
+            first["content"] = json!(format!(
+                "You are SYN-Coder, a local Python-first coding agent.{rest}"
+            ));
+        }
+        messages
     }
 
     fn tighten_context_after_overflow(&mut self, prompt: u32, ctx: u32) {
@@ -1276,12 +1288,16 @@ impl NemoCode {
                             .find(|m| m["role"] == "user")
                         {
                             let text = active["content"].as_str().unwrap_or("");
-                            let original = text
-                                .split("\n\n[NemoCode compacted evidence]")
-                                .next()
-                                .unwrap_or(text);
+                            let original = [
+                                "\n\n[SYN-Coder compacted evidence]",
+                                "\n\n[NemoCode compacted evidence]",
+                            ]
+                            .iter()
+                            .filter_map(|marker| text.find(marker))
+                            .min()
+                            .map_or(text, |end| &text[..end]);
                             active["content"] = json!(format!(
-                                "{original}\n\n[NemoCode compacted evidence]\n{}",
+                                "{original}\n\n[SYN-Coder compacted evidence]\n{}",
                                 self.task.context()
                             ));
                         }
@@ -1302,10 +1318,10 @@ impl NemoCode {
                 "max_tokens": completion_limit,
                 "stream": true,
                 "stream_options": {"include_usage":true},
-                "temperature": sampling_value("NEMO_TEMPERATURE",0.6,0.0,2.0)?,
-                "top_p": sampling_value("NEMO_TOP_P",0.95,0.01,1.0)?,
-                "top_k": runtime::env_u64("NEMO_TOP_K", 20)?,
-                "seed": env::var("NEMO_SEED").ok().map(|s|s.parse::<i64>()).transpose().context("invalid NEMO_SEED")?.unwrap_or(-1),
+                "temperature": sampling_value("SYN_CODER_TEMPERATURE",0.6,0.0,2.0)?,
+                "top_p": sampling_value("SYN_CODER_TOP_P",0.95,0.01,1.0)?,
+                "top_k": runtime::env_u64("SYN_CODER_TOP_K", 20)?,
+                "seed": env::var("SYN_CODER_SEED").ok().map(|s|s.parse::<i64>()).transpose().context("invalid SYN_CODER_SEED")?.unwrap_or(-1),
             });
             if self.xml_tool_boundary {
                 request_body["stop"] = json!(["</tool_call>"]);
@@ -1751,7 +1767,7 @@ impl NemoCode {
             return Ok(output);
         }
 
-        if env::var("NEMO_LEGACY_TEXT_TOOLS").as_deref() == Ok("1") {
+        if env::var("SYN_CODER_LEGACY_TEXT_TOOLS").as_deref() == Ok("1") {
             promote_text_tool_calls(&mut output);
         }
 
@@ -2448,32 +2464,34 @@ fn truncate_middle(content: &str, max_chars: usize, label: &str) -> String {
 }
 
 fn resolve_context_token_budget() -> Result<(u32, u32)> {
-    let server_ctx = env::var("NEMO_CTX")
+    let server_ctx = env::var("SYN_CODER_CTX")
         .ok()
         .map(|value| value.parse::<u32>())
         .transpose()
-        .context("NEMO_CTX must be a positive integer")?
+        .context("SYN_CODER_CTX must be a positive integer")?
         .unwrap_or(DEFAULT_SERVER_CTX_TOKENS);
 
     if server_ctx == 0 {
-        bail!("NEMO_CTX must be greater than zero");
+        bail!("SYN_CODER_CTX must be greater than zero");
     }
 
     let output =
-        runtime::env_u64("NEMO_MAX_TOKENS", DEFAULT_MAX_TOKENS)?.min(u32::MAX as u64) as u32;
+        runtime::env_u64("SYN_CODER_MAX_TOKENS", DEFAULT_MAX_TOKENS)?.min(u32::MAX as u64) as u32;
     let max_safe = server_ctx.saturating_sub(output).saturating_sub(512);
     if max_safe < 1024 {
-        bail!("context too small for output reserve; lower NEMO_MAX_TOKENS or increase NEMO_CTX");
+        bail!(
+            "context too small for output reserve; lower SYN_CODER_MAX_TOKENS or increase SYN_CODER_CTX"
+        );
     }
-    let configured = env::var("NEMO_CONTEXT_BUDGET")
+    let configured = env::var("SYN_CODER_CONTEXT_BUDGET")
         .ok()
         .map(|value| value.parse::<u32>())
         .transpose()
-        .context("NEMO_CONTEXT_BUDGET must be a positive integer")?
+        .context("SYN_CODER_CONTEXT_BUDGET must be a positive integer")?
         .unwrap_or(max_safe);
 
     if configured == 0 {
-        bail!("NEMO_CONTEXT_BUDGET must be greater than zero");
+        bail!("SYN_CODER_CONTEXT_BUDGET must be greater than zero");
     }
 
     Ok((server_ctx, configured.min(max_safe)))
@@ -2693,7 +2711,7 @@ struct SpinnerGuard {
 impl SpinnerGuard {
     fn new(label: impl Into<String>, animate: bool) -> Self {
         let animate =
-            animate && io::stderr().is_terminal() && env::var_os("NEMO_HEADLESS").is_none();
+            animate && io::stderr().is_terminal() && env::var_os("SYN_CODER_HEADLESS").is_none();
         if !animate {
             return Self {
                 stop: Arc::new(AtomicBool::new(false)),
@@ -3037,7 +3055,7 @@ fn prompt_user_deferred_install(
     install_cwd: &Path,
     interrupt: &mut InterruptHandle,
 ) -> Result<String> {
-    if !io::stdin().is_terminal() || env::var_os("NEMO_HEADLESS").is_some() {
+    if !io::stdin().is_terminal() || env::var_os("SYN_CODER_HEADLESS").is_some() {
         return Ok(format!(
             "Install deferred; run explicitly outside this task: {command} (cwd {})",
             install_cwd.display()
@@ -3657,18 +3675,18 @@ fn cwd_prompt(workspace_cwd: &Path) -> String {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EditorMode {
-    /// Main NemoCode prompt: complete paths after /cd, /add, !cd, and !commands.
+    /// Main SYN-Coder prompt: complete paths after /cd, /add, !cd, and !commands.
     Repl,
     /// Interactive shell mode: complete filesystem paths anywhere on the line.
     Shell,
 }
 
-struct NemoHelper {
+struct PromptHelper {
     files: FilenameCompleter,
     mode: EditorMode,
 }
 
-impl NemoHelper {
+impl PromptHelper {
     fn new(mode: EditorMode) -> Self {
         Self {
             files: FilenameCompleter::new(),
@@ -3677,15 +3695,15 @@ impl NemoHelper {
     }
 }
 
-impl Helper for NemoHelper {}
-impl Validator for NemoHelper {}
-impl Highlighter for NemoHelper {}
+impl Helper for PromptHelper {}
+impl Validator for PromptHelper {}
+impl Highlighter for PromptHelper {}
 
-impl Hinter for NemoHelper {
+impl Hinter for PromptHelper {
     type Hint = String;
 }
 
-impl Completer for NemoHelper {
+impl Completer for PromptHelper {
     type Candidate = Pair;
 
     fn complete(
@@ -3744,12 +3762,12 @@ fn repl_path_completion_span(lowered: &str, _before: &str) -> Option<(usize, boo
     None
 }
 
-fn new_line_editor(mode: EditorMode) -> Result<Editor<NemoHelper, DefaultHistory>> {
+fn new_line_editor(mode: EditorMode) -> Result<Editor<PromptHelper, DefaultHistory>> {
     let config = Config::builder()
         .completion_type(CompletionType::List)
         .build();
     let mut editor = Editor::with_config(config).context("failed to initialize terminal editor")?;
-    editor.set_helper(Some(NemoHelper::new(mode)));
+    editor.set_helper(Some(PromptHelper::new(mode)));
     Ok(editor)
 }
 
@@ -3868,7 +3886,7 @@ fn enter_shell_mode(workspace_cwd: &mut PathBuf, cache: &FileReadCache) -> Resul
 
     println!(
         "{}",
-        "Entering shell mode. Type exit or quit to return to NemoCode."
+        "Entering shell mode. Type exit or quit to return to SYN-Coder."
             .bright_blue()
             .bold()
     );
@@ -3938,7 +3956,7 @@ fn enter_shell_mode(workspace_cwd: &mut PathBuf, cache: &FileReadCache) -> Resul
         }
     }
 
-    println!("{}", "Returned to NemoCode.".bright_blue().bold());
+    println!("{}", "Returned to SYN-Coder.".bright_blue().bold());
     display_cwd(workspace_cwd);
     println!();
     Ok(())
@@ -3951,10 +3969,13 @@ fn validate_workspace_path(path: &str, workspace: &Path) -> Result<()> {
     let relative = target
         .strip_prefix(&root)
         .map_err(|_| anyhow!("path escapes workspace: {}", target.display()))?;
-    if relative.components().any(|c| {
-        let s = c.as_os_str().to_string_lossy();
-        s == ".git" || s == ".nemocode" || s.starts_with(".env")
-    }) {
+    let protected = |path: &Path| {
+        path.components().any(|c| {
+            let s = c.as_os_str().to_string_lossy();
+            matches!(s.as_ref(), ".git" | ".syn-coder" | ".nemocode") || s.starts_with(".env")
+        })
+    };
+    if protected(relative) {
         bail!("protected workspace path: {}", target.display());
     }
     let mut ancestor = target.as_path();
@@ -3963,8 +3984,12 @@ fn validate_workspace_path(path: &str, workspace: &Path) -> Result<()> {
             .parent()
             .ok_or_else(|| anyhow!("no existing path ancestor"))?;
     }
-    if !platform::canonical(ancestor)?.starts_with(&root) {
-        bail!("symlink escapes workspace");
+    let resolved = platform::canonical(ancestor)?;
+    let relative = resolved
+        .strip_prefix(&root)
+        .map_err(|_| anyhow!("symlink escapes workspace"))?;
+    if protected(relative) {
+        bail!("protected workspace path: {}", target.display());
     }
     Ok(())
 }
@@ -4171,7 +4196,7 @@ fn apply_diff_edit(
 
 fn print_welcome(project_root: &Path, workspace_cwd: &Path, model: &str) {
     println!();
-    println!("{}", BANNER.bright_cyan().bold());
+    println!("{}", BANNER.trim_end_matches('\n').bright_cyan().bold());
     println!();
     println!(
         "{}",
@@ -4342,7 +4367,7 @@ async fn main_async(cli: runtime::Cli) -> Result<()> {
     if runtime::management(&cli).await? {
         return Ok(());
     }
-    let mut agent = match NemoCode::from_env() {
+    let mut agent = match SynCoder::from_env(cli.resume) {
         Ok(agent) => agent,
         Err(error) => {
             eprintln!("{}", format!("Error: {error:#}").red().bold());
@@ -4350,7 +4375,7 @@ async fn main_async(cli: runtime::Cli) -> Result<()> {
         }
     };
 
-    if cli.resume.is_some() {
+    if cli.resume {
         let checkpoint = agent.session.load()?;
         let saved_root = checkpoint.workspace_root.as_ref();
         let root = platform::canonical(saved_root.unwrap_or(&checkpoint.workspace))?;
@@ -4397,7 +4422,7 @@ async fn main_async(cli: runtime::Cli) -> Result<()> {
         let answer = if let Err(error) = &outcome {
             format!("Task incomplete: {error:#}")
         } else if agent.task.phase == "finished_unverified" {
-            format!("{answer}\n\nNemoCode verification: behavioral correctness is unverified.")
+            format!("{answer}\n\nSYN-Coder verification: behavioral correctness is unverified.")
         } else {
             answer.to_string()
         };
@@ -4681,6 +4706,24 @@ print("hi")
             "python3 -m pip install -r requirements.txt"
         ));
         assert!(!is_delegated_install_command("python snake.py"));
+    }
+
+    #[test]
+    fn workspace_paths_reserve_both_session_names() {
+        let workspace = storage::test_dir("reserved-paths");
+        assert!(validate_workspace_path("visible.py", &workspace).is_ok());
+        for reserved in [".syn-coder", ".nemocode"] {
+            fs::create_dir(workspace.join(reserved)).unwrap();
+            assert!(validate_workspace_path(&format!("{reserved}/file"), &workspace).is_err());
+            #[cfg(unix)]
+            {
+                let alias = format!("{reserved}-link");
+                std::os::unix::fs::symlink(workspace.join(reserved), workspace.join(&alias))
+                    .unwrap();
+                assert!(validate_workspace_path(&format!("{alias}/file"), &workspace).is_err());
+            }
+        }
+        fs::remove_dir_all(workspace).unwrap();
     }
 
     #[test]

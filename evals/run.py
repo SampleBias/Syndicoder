@@ -23,6 +23,10 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def inherited_setting(key, default=None):
+    return os.environ.get(f"SYN_CODER_{key}", os.environ.get(f"NEMO_{key}", default))
+
+
 def summarize_events(events):
     completions = [e["data"] for e in events if e.get("kind") == "completion"]
     requests = [e["data"] for e in events if e.get("kind") == "request"]
@@ -106,14 +110,14 @@ def load_events(session):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", default="target/release/nemocode")
+    parser.add_argument("--binary", default="target/release/syn-coder")
     parser.add_argument("--tasks", type=Path, default=Path(__file__).with_name("tasks.json"))
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--output-dir", type=Path, help="Retain fixture workspaces, sessions, and CLI output for diagnosis")
-    parser.add_argument("--config", type=Path, help="Use a NemoCode config file for each task")
-    parser.add_argument("--base-url", help="Local model endpoint (overrides NEMO_BASE_URL)")
+    parser.add_argument("--config", type=Path, help="Use a SYN-Coder config file for each task")
+    parser.add_argument("--base-url", help="Local model endpoint (overrides SYN_CODER_BASE_URL)")
     parser.add_argument("--report", type=Path, help="Write the aggregate JSON report to a file")
     args = parser.parse_args()
     tasks = json.loads(args.tasks.read_text())
@@ -126,8 +130,8 @@ def main():
     results = []
     for repetition in range(args.repeat):
         for task in tasks:
-            context = (contextlib.nullcontext(tempfile.mkdtemp(prefix="nemo-eval-", dir=args.output_dir))
-                       if args.output_dir else tempfile.TemporaryDirectory(prefix="nemo-eval-"))
+            context = (contextlib.nullcontext(tempfile.mkdtemp(prefix="syn-coder-eval-", dir=args.output_dir))
+                       if args.output_dir else tempfile.TemporaryDirectory(prefix="syn-coder-eval-"))
             with context as directory:
                 root = Path(directory)
                 workspace = root / "workspace"
@@ -140,9 +144,9 @@ def main():
                     path.write_text(content)
                 env = os.environ.copy()
                 # Reproducible sampling. Users can override the model/base URL.
-                env.update(NEMO_SEED=str(42 + repetition), NEMO_TASK_TIMEOUT_SECS=str(args.timeout), NEMO_PYTHON_LSP="off")
+                env.update(SYN_CODER_SEED=str(42 + repetition), SYN_CODER_TASK_TIMEOUT_SECS=str(args.timeout), SYN_CODER_PYTHON_LSP="off")
                 if args.base_url:
-                    env["NEMO_BASE_URL"] = args.base_url
+                    env["SYN_CODER_BASE_URL"] = args.base_url
                 config_args = ["--config", str(args.config.resolve())] if args.config else []
                 started = time.monotonic()
                 record = {"id": task["id"], "repetition": repetition, "passed": False}
@@ -184,12 +188,12 @@ def main():
                     record["artifacts"] = str(root.resolve())
                 results.append(record)
                 print(json.dumps(record), file=sys.stderr, flush=True)
-    report = json.dumps({"model": os.environ.get("NEMO_MODEL", "bundled default"),
+    report = json.dumps({"model": inherited_setting("MODEL", "bundled default"),
                          "metadata": {"platform": platform.platform(), "python": sys.version,
                                       "binary_sha256": digest(binary), "tasks_sha256": digest(args.tasks),
                                       "config_sha256": digest(args.config) if args.config else None,
-                                      "base_url": args.base_url or os.environ.get("NEMO_BASE_URL", "default"),
-                                      "thinking_override": os.environ.get("NEMO_THINKING"),
+                                      "base_url": args.base_url or inherited_setting("BASE_URL", "default"),
+                                      "thinking_override": inherited_setting("THINKING"),
                                       "timeout_seconds": args.timeout, "repeat": args.repeat,
                                       "seeds": [42 + i for i in range(args.repeat)]},
                          "passed": sum(r["passed"] for r in results), "total": len(results), "results": results})

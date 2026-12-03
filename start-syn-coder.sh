@@ -1,96 +1,116 @@
 #!/usr/bin/env bash
-# NemoCode launcher: install llama-server if needed, pick and download a GGUF
+# SYN-Coder launcher: install llama-server if needed, pick and download a GGUF
 # sized for this machine, start the local model server, then run the harness.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACE="${NEMO_WORKSPACE:-$PWD}"
-export NEMO_WORKSPACE="$WORKSPACE"
+# Promote inherited legacy variables before consulting any configuration file.
+# Presence counts even when a value is empty. Never evaluate a setting as code.
+normalize_environment() {
+  local legacy key
+  for legacy in "${!NEMO_@}"; do
+    [[ "$legacy" =~ ^NEMO_[A-Z0-9_]+$ ]] || continue
+    key="SYN_CODER_${legacy#NEMO_}"
+    if [[ -z "${!key+x}" ]]; then export "$key=${!legacy}"; fi
+  done
+}
+normalize_environment
+WORKSPACE="${SYN_CODER_WORKSPACE:-$PWD}"
+export SYN_CODER_WORKSPACE="$WORKSPACE"
 
 # Configuration is data, not shell code. Environment overrides file values.
 # Settings that choose an executable or widen what the model may do.
 is_privileged_setting() {
   case "$1" in
-    NEMO_PERMISSION) [[ "$2" == trusted ]] ;;
-    NEMO_PYTHON_LSP) [[ ! "$2" =~ ^(auto|off|0|false)?$ ]] ;;
-    NEMO_PYTHON_LSP_COMMAND|NEMO_LAUNCHER|NEMO_LLAMA_SERVER|NEMO_LLAMA_REPO|NEMO_CLI|NEMO_BASH) return 0 ;;
+    SYN_CODER_PERMISSION) [[ "$2" == trusted ]] ;;
+    SYN_CODER_PYTHON_LSP) [[ ! "$2" =~ ^(auto|off|0|false)?$ ]] ;;
+    SYN_CODER_PYTHON_LSP_COMMAND|SYN_CODER_LAUNCHER|SYN_CODER_LLAMA_SERVER|SYN_CODER_LLAMA_REPO|SYN_CODER_CLI|SYN_CODER_BASH) return 0 ;;
+    # These select the config file or executable directory for a child launcher.
+    SYN_CODER_CONFIG|SYN_CODER_WORKSPACE|SYN_CODER_VENDOR_DIR) return 0 ;;
     *) return 1 ;;
   esac
 }
 
 load_config() {
-  local config="${NEMO_CONFIG:-$WORKSPACE/.env}" line key value workspace_config=0
+  local config="${SYN_CODER_CONFIG:-$WORKSPACE/.env}" line key value prefix workspace_config=0
+  local -a legacy
+  local count=0 i
   [[ -f "$config" ]] || return 0
   # A .env found in some other project may not be the user's own file. The
-  # checkout's .env and an explicitly selected NEMO_CONFIG are trusted.
-  if [[ -z "${NEMO_CONFIG:-}" && "$WORKSPACE" != "$ROOT" ]]; then workspace_config=1; fi
+  # checkout's .env and an explicitly selected SYN_CODER_CONFIG are trusted.
+  if [[ -z "${SYN_CODER_CONFIG:-}" && "$WORKSPACE" != "$ROOT" ]]; then workspace_config=1; fi
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     line="${line#"${line%%[![:space:]]*}"}"
     line="${line%"${line##*[![:space:]]}"}"
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
     line="${line#export }"
-    [[ "$line" == NEMO_* ]] || continue
-    if [[ ! "$line" =~ ^(NEMO_[A-Z0-9_]+)=(.*)$ ]]; then
-      echo "Invalid NemoCode config line; use NEMO_KEY=literal-value" >&2; exit 1
+    [[ "$line" == SYN_CODER_* || "$line" == NEMO_* ]] || continue
+    if [[ ! "$line" =~ ^(SYN_CODER_|NEMO_)([A-Z0-9_]+)=(.*)$ ]]; then
+      echo "Invalid SYN-Coder config line; use SYN_CODER_KEY=literal-value" >&2; exit 1
     fi
-    key="${BASH_REMATCH[1]}"; value="${BASH_REMATCH[2]}"
+    prefix="${BASH_REMATCH[1]}"; key="SYN_CODER_${BASH_REMATCH[2]}"; value="${BASH_REMATCH[3]}"
     if [[ "$value" == \"*\" || "$value" == \'*\' ]]; then
       value="${value:1:${#value}-2}"
     else
       value="${value%% #*}"
     fi
     if [[ "$workspace_config" == 1 ]] && is_privileged_setting "$key" "$value"; then
-      echo "Ignoring $key from $config: set it in the environment or use NEMO_CONFIG" >&2
+      echo "Ignoring $key from $config: set it in the environment or use SYN_CODER_CONFIG" >&2
       continue
     fi
-    if ! printenv "$key" >/dev/null 2>&1; then export "$key=$value"; fi
+    if [[ -n "${!key+x}" ]]; then continue; fi
+    if [[ "$prefix" == SYN_CODER_ ]]; then
+      export "$key=$value"
+    else
+      # Defer legacy assignments until every canonical spelling has been seen.
+      legacy[count++]="$key=$value"
+    fi
   done < "$config"
+  for ((i=0; i<count; i++)); do
+    key="${legacy[i]%%=*}"
+    if [[ -z "${!key+x}" ]]; then export "${legacy[i]}"; fi
+  done
 }
 load_config
 
+LEGACY_DATA_ROOT=""
 if [[ -f "$ROOT/Cargo.toml" ]]; then
   DATA_ROOT="$ROOT"
 else
-  DATA_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/nemocode"
+  DATA_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/syn-coder"
+  LEGACY_DATA_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/nemocode"
 fi
 
-BANNER="$(cat <<'EOF'
-┳┓┏┓┳┳┓┏┓┏┓┏┓┳┓┏┓
-┃┃┣ ┃┃┃┃┃┃ ┃┃┃┃┣ 
-┛┗┗┛┛ ┗┗┛┗┛┗┛┻┛┗┛
-EOF
-)"
-
-MODELS_DIR="${NEMO_MODELS_DIR:-$DATA_ROOT/models}"
-HOST="${NEMO_HOST:-127.0.0.1}"
-PORT="${NEMO_PORT:-8080}"
-GPU_LAYERS="${NEMO_GPU_LAYERS:-auto}"
-FIT="${NEMO_FIT:-on}"
-THREADS="${NEMO_THREADS:-}"
-PARALLEL="${NEMO_PARALLEL:-1}"
-FLASH_ATTN="${NEMO_FLASH_ATTN:-on}"
-BATCH="${NEMO_BATCH:-2048}"
-UBATCH="${NEMO_UBATCH:-512}"
-CACHE_TYPE_K="${NEMO_CACHE_TYPE_K:-q8_0}"
-CACHE_TYPE_V="${NEMO_CACHE_TYPE_V:-q8_0}"
-MLOCK="${NEMO_MLOCK:-0}"
+MODELS_DIR="${SYN_CODER_MODELS_DIR:-$DATA_ROOT/models}"
+HOST="${SYN_CODER_HOST:-127.0.0.1}"
+PORT="${SYN_CODER_PORT:-8080}"
+GPU_LAYERS="${SYN_CODER_GPU_LAYERS:-auto}"
+FIT="${SYN_CODER_FIT:-on}"
+THREADS="${SYN_CODER_THREADS:-}"
+PARALLEL="${SYN_CODER_PARALLEL:-1}"
+FLASH_ATTN="${SYN_CODER_FLASH_ATTN:-on}"
+BATCH="${SYN_CODER_BATCH:-2048}"
+UBATCH="${SYN_CODER_UBATCH:-512}"
+CACHE_TYPE_K="${SYN_CODER_CACHE_TYPE_K:-q8_0}"
+CACHE_TYPE_V="${SYN_CODER_CACHE_TYPE_V:-q8_0}"
+MLOCK="${SYN_CODER_MLOCK:-0}"
 # Filled in by select_model once the helpers below are defined.
 MODEL_PRESET="" MODEL_REPO="" MODEL_FILE="" MODEL_PATH="" MODEL_REVISION=""
 MODEL_SHA256="" MODEL_BYTES="" MODEL_ALIAS="" HF_URL="" CTX=""
 
-VENDOR_DIR="${NEMO_VENDOR_DIR:-$DATA_ROOT/.vendor/llama.cpp}"
-LLAMA_REPO="${NEMO_LLAMA_REPO:-ggml-org/llama.cpp}"
+VENDOR_DIR="${SYN_CODER_VENDOR_DIR:-$DATA_ROOT/.vendor/llama.cpp}"
+LLAMA_REPO="${SYN_CODER_LLAMA_REPO:-ggml-org/llama.cpp}"
 # Empty means "latest GitHub release".
-LLAMA_RELEASE="${NEMO_LLAMA_RELEASE:-}"
+LLAMA_RELEASE="${SYN_CODER_LLAMA_RELEASE:-}"
 if [[ -n "$LLAMA_RELEASE" && ! "$LLAMA_RELEASE" =~ ^b[0-9]+$ ]]; then
-  echo "NEMO_LLAMA_RELEASE must be an official b<number> release tag" >&2; exit 1
+  echo "SYN_CODER_LLAMA_RELEASE must be an official b<number> release tag" >&2; exit 1
 fi
 
 SERVER_PID=""
 MODEL_DOWNLOAD_PID=""
 MODEL_TRANSFER_PID=""
-SERVER_LOG="${NEMO_SERVER_LOG:-$DATA_ROOT/.nemocode-server.log}"
+SERVER_LOG="${SYN_CODER_SERVER_LOG:-$DATA_ROOT/.syn-coder-server.log}"
 LLAMA_LIB_DIR=""
 
 cleanup() {
@@ -118,7 +138,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 print_banner() {
-  printf '%s\n\n' "$BANNER" >&2
+  if [[ -r "$ROOT/templates/syn-coder-banner.txt" ]]; then
+    cat "$ROOT/templates/syn-coder-banner.txt" >&2
+  else
+    printf 'SYN-Coder\n' >&2
+  fi
+  printf '\n' >&2
 }
 
 log() {
@@ -160,10 +185,10 @@ arch_name() {
 }
 
 has_vulkan() {
-  if [[ "${NEMO_LLAMA_BACKEND:-}" == "cpu" ]]; then
+  if [[ "${SYN_CODER_LLAMA_BACKEND:-}" == "cpu" ]]; then
     return 1
   fi
-  if [[ "${NEMO_LLAMA_BACKEND:-}" == "vulkan" ]]; then
+  if [[ "${SYN_CODER_LLAMA_BACKEND:-}" == "vulkan" ]]; then
     return 0
   fi
   if gpu_offload_disabled; then
@@ -178,17 +203,17 @@ has_vulkan() {
 }
 
 has_cuda() {
-  [[ "${NEMO_LLAMA_BACKEND:-}" == "cuda" ]] && return 0
-  [[ -n "${NEMO_LLAMA_BACKEND:-}" ]] && return 1
+  [[ "${SYN_CODER_LLAMA_BACKEND:-}" == "cuda" ]] && return 0
+  [[ -n "${SYN_CODER_LLAMA_BACKEND:-}" ]] && return 1
   gpu_offload_disabled && return 1
   command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1
 }
 
 has_rocm() {
-  if [[ "${NEMO_LLAMA_BACKEND:-}" == "rocm" ]]; then
+  if [[ "${SYN_CODER_LLAMA_BACKEND:-}" == "rocm" ]]; then
     return 0
   fi
-  if [[ "${NEMO_LLAMA_BACKEND:-}" == "cpu" || "${NEMO_LLAMA_BACKEND:-}" == "vulkan" ]]; then
+  if [[ "${SYN_CODER_LLAMA_BACKEND:-}" == "cpu" || "${SYN_CODER_LLAMA_BACKEND:-}" == "vulkan" ]]; then
     return 1
   fi
   if gpu_offload_disabled; then
@@ -245,7 +270,7 @@ release_asset_name() {
       esac
       # Vulkan runs on NVIDIA, AMD and Intel GPUs from one 40 MB download. The
       # CUDA build needs a further 400 MB of runtime libraries, so it is opt-in.
-      if [[ "${NEMO_LLAMA_BACKEND:-}" == "cuda" ]]; then
+      if [[ "${SYN_CODER_LLAMA_BACKEND:-}" == "cuda" ]]; then
         pattern="win-cuda-[0-9.]+-${arch}\\.zip"
       elif has_vulkan; then
         pattern="win-vulkan-${arch}\\.zip"
@@ -274,7 +299,7 @@ release_asset_name() {
     | grep -E "^llama-${tag}-bin-${pattern}\$" | sort | head -n 1)" || true
   if [[ -z "$asset" ]]; then
     echo "llama.cpp release $tag has no build matching ${pattern}." >&2
-    echo "Set NEMO_LLAMA_BACKEND (cpu, vulkan, cuda, rocm) or NEMO_LLAMA_SERVER." >&2
+    echo "Set SYN_CODER_LLAMA_BACKEND (cpu, vulkan, cuda, rocm) or SYN_CODER_LLAMA_SERVER." >&2
     return 1
   fi
   echo "$asset"
@@ -299,24 +324,21 @@ resolve_release_tag() {
       | sed -n 's/.*"tag_name":[[:space:]]*"\(b[0-9][0-9]*\)".*/\1/p' | head -n 1)" || true
   fi
   if [[ ! "$tag" =~ ^b[0-9]+$ ]]; then
-    echo "Failed to resolve a llama.cpp build tag from GitHub; set NEMO_LLAMA_RELEASE=b<number>." >&2
+    echo "Failed to resolve a llama.cpp build tag from GitHub; set SYN_CODER_LLAMA_RELEASE=b<number>." >&2
     exit 1
   fi
   echo "$tag"
 }
 
-find_vendored_llama_server() {
-  local candidate
-  if [[ -n "$LLAMA_RELEASE" ]]; then
-    if [[ -x "$VENDOR_DIR/$LLAMA_RELEASE/llama-server" ]]; then
-      echo "$VENDOR_DIR/$LLAMA_RELEASE/llama-server"; return 0
+find_runtime_in() {
+  local dir="$1" candidate
+  [[ -d "$dir" ]] || return 1
+  for candidate in "$dir/${LLAMA_RELEASE:-current}/llama-server"{,.exe}; do
+    if [[ -f "$candidate" && -x "$candidate" ]]; then
+      echo "$candidate"; return 0
     fi
-    return 1
-  fi
-  if [[ -x "$VENDOR_DIR/current/llama-server" ]]; then
-    echo "$VENDOR_DIR/current/llama-server"
-    return 0
-  fi
+  done
+  [[ -z "$LLAMA_RELEASE" ]] || return 1
 
   # Older/manual extracts may leave versioned directories.
   while IFS= read -r candidate; do
@@ -324,18 +346,23 @@ find_vendored_llama_server() {
       echo "$candidate"
       return 0
     fi
-  done < <(find "$VENDOR_DIR" -type f \( -name 'llama-server' -o -name 'llama-server.exe' \) 2>/dev/null | sort -r)
-
+  done < <(find "$dir" -type f \( -name 'llama-server' -o -name 'llama-server.exe' \) 2>/dev/null | sort -r)
   return 1
 }
 
+find_vendored_llama_server() {
+  find_runtime_in "$VENDOR_DIR" && return 0
+  [[ -n "$LEGACY_DATA_ROOT" && -z "${SYN_CODER_VENDOR_DIR:-}" ]] || return 1
+  find_runtime_in "$LEGACY_DATA_ROOT/.vendor/llama.cpp"
+}
+
 find_system_llama_server() {
-  if [[ -n "${NEMO_LLAMA_SERVER:-}" ]]; then
-    if [[ -x "${NEMO_LLAMA_SERVER}" ]]; then
-      echo "${NEMO_LLAMA_SERVER}"
+  if [[ -n "${SYN_CODER_LLAMA_SERVER:-}" ]]; then
+    if [[ -x "${SYN_CODER_LLAMA_SERVER}" ]]; then
+      echo "${SYN_CODER_LLAMA_SERVER}"
       return 0
     fi
-    echo "NEMO_LLAMA_SERVER is set but not executable: ${NEMO_LLAMA_SERVER}" >&2
+    echo "SYN_CODER_LLAMA_SERVER is set but not executable: ${SYN_CODER_LLAMA_SERVER}" >&2
     exit 1
   fi
 
@@ -388,6 +415,15 @@ link_current_runtime() {
   fi
 }
 
+runtime_archive_path() {
+  local dest="$VENDOR_DIR/downloads/$1" legacy="$LEGACY_DATA_ROOT/.vendor/llama.cpp/downloads/$1"
+  if [[ -n "$LEGACY_DATA_ROOT" && -z "${SYN_CODER_VENDOR_DIR:-}" && ! -f "$dest" && -f "$legacy" ]]; then
+    printf '%s\n' "$legacy"
+  else
+    printf '%s\n' "$dest"
+  fi
+}
+
 install_llama_server() {
   require_cmd curl "Install curl so the launcher can download llama.cpp."
   require_cmd tar "Install tar so the launcher can extract llama.cpp."
@@ -396,7 +432,7 @@ install_llama_server() {
   tag="$(resolve_release_tag)"
   asset="$(release_asset_name "$tag")"
   url="https://github.com/${LLAMA_REPO}/releases/download/${tag}/${asset}"
-  archive="$VENDOR_DIR/downloads/${asset}"
+  archive="$(runtime_archive_path "$asset")"
   extract_dir="$VENDOR_DIR/${tag}"
   current_link="$VENDOR_DIR/current"
 
@@ -424,7 +460,7 @@ install_llama_server() {
 
   local archive_hash
   archive_hash="$(checksum_of "$archive")"
-  if [[ -n "${NEMO_LLAMA_SHA256:-}" && "$archive_hash" != "$NEMO_LLAMA_SHA256" ]]; then
+  if [[ -n "${SYN_CODER_LLAMA_SHA256:-}" && "$archive_hash" != "$SYN_CODER_LLAMA_SHA256" ]]; then
     log "Runtime archive checksum mismatch"; return 1
   fi
 
@@ -436,14 +472,15 @@ install_llama_server() {
   extract_runtime_archive "$archive" "$extract_dir"
   if [[ "$asset" == *-win-cuda-* ]]; then
     # The Windows CUDA build ships without the CUDA runtime DLLs.
-    local runtime="cudart-llama-bin-${asset#*-bin-}"
-    if [[ ! -f "$VENDOR_DIR/downloads/$runtime" ]]; then
+    local runtime="cudart-llama-bin-${asset#*-bin-}" runtime_archive
+    runtime_archive="$(runtime_archive_path "$runtime")"
+    if [[ ! -f "$runtime_archive" ]]; then
       log "Downloading CUDA runtime libraries: $runtime"
-      curl -L --fail --progress-bar -o "$VENDOR_DIR/downloads/$runtime.partial" \
+      curl -L --fail --progress-bar -o "$runtime_archive.partial" \
         "https://github.com/${LLAMA_REPO}/releases/download/${tag}/${runtime}"
-      mv "$VENDOR_DIR/downloads/$runtime.partial" "$VENDOR_DIR/downloads/$runtime"
+      mv "$runtime_archive.partial" "$runtime_archive"
     fi
-    extract_runtime_archive "$VENDOR_DIR/downloads/$runtime" "$extract_dir"
+    extract_runtime_archive "$runtime_archive" "$extract_dir"
   fi
 
   if [[ ! -x "$extract_dir/llama-server" ]]; then
@@ -452,7 +489,7 @@ install_llama_server() {
   fi
 
   chmod +x "$extract_dir/llama-server"
-  printf '%s\n' "release=$tag" "asset=$asset" "archive_sha256=$archive_hash" "backend=${NEMO_LLAMA_BACKEND:-auto}" > "$extract_dir/runtime.meta"
+  printf '%s\n' "release=$tag" "asset=$asset" "archive_sha256=$archive_hash" "backend=${SYN_CODER_LLAMA_BACKEND:-auto}" > "$extract_dir/runtime.meta"
   link_current_runtime "$extract_dir" "$current_link"
   log "Installed llama-server to $extract_dir"
 }
@@ -460,7 +497,10 @@ install_llama_server() {
 ensure_llama_server() {
   local path
 
-  if [[ -n "$LLAMA_RELEASE" && -z "${NEMO_LLAMA_SERVER:-}" ]]; then
+  if [[ -n "${SYN_CODER_LLAMA_SERVER:-}" ]]; then
+    find_system_llama_server; return
+  fi
+  if [[ -n "$LLAMA_RELEASE" ]]; then
     if path="$(find_vendored_llama_server)"; then echo "$path"; return 0; fi
     install_llama_server
     find_vendored_llama_server
@@ -505,7 +545,7 @@ download_model() {
     free_kb="$(df -Pk "$(dirname "$MODEL_PATH")" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
     if [[ ! -e "$tmp" && "$free_kb" =~ ^[0-9]+$ ]] && (( free_kb < MODEL_BYTES / 1024 )); then
       log "Not enough free disk space for ${MODEL_FILE}: need $(format_gb "$MODEL_BYTES") GB in $(dirname "$MODEL_PATH")."
-      log "Free some space, set NEMO_MODELS_DIR, or pick a smaller NEMO_MODEL_PRESET (mini, small)."
+      log "Free some space, set SYN_CODER_MODELS_DIR, or pick a smaller SYN_CODER_MODEL_PRESET (mini, small)."
       exit 1
     fi
   fi
@@ -547,7 +587,7 @@ download_model() {
 # so every launch does not re-read a multi-gigabyte model from a slow disk.
 verify_model() {
   [[ -s "$MODEL_PATH" ]] || { log "Missing or empty model: $MODEL_PATH"; return 1; }
-  local actual expected="${NEMO_MODEL_SHA256:-$MODEL_SHA256}" recorded=""
+  local actual expected="${SYN_CODER_MODEL_SHA256:-$MODEL_SHA256}" recorded=""
   if [[ "${1:-}" == quick && "${MODEL_PATH}.sha256" -nt "$MODEL_PATH" ]]; then
     recorded="$(cut -d ' ' -f 1 "${MODEL_PATH}.sha256")"
     if [[ -n "$recorded" && ( -z "$expected" || "$recorded" == "$expected" ) ]]; then
@@ -587,7 +627,7 @@ total_ram_mib() {
 
 max_vram_mib() {
   local value=""
-  if gpu_offload_disabled || [[ "${NEMO_LLAMA_BACKEND:-}" == cpu ]]; then
+  if gpu_offload_disabled || [[ "${SYN_CODER_LLAMA_BACKEND:-}" == cpu ]]; then
     echo 0; return 0
   fi
   if [[ "$(os_name)" == darwin && "$(arch_name)" == arm64 ]]; then
@@ -619,8 +659,8 @@ detect_model_preset() {
 # revision and the publisher's SHA-256, so the download is verified.
 select_model() {
   local repo file revision sha bytes ctx=16384 custom=0
-  MODEL_PRESET="${NEMO_MODEL_PRESET:-auto}"
-  if [[ -n "${NEMO_MODEL_REPO:-}${NEMO_MODEL_FILE:-}${NEMO_MODEL_PATH:-}" ]]; then
+  MODEL_PRESET="${SYN_CODER_MODEL_PRESET:-auto}"
+  if [[ -n "${SYN_CODER_MODEL_REPO:-}${SYN_CODER_MODEL_FILE:-}${SYN_CODER_MODEL_PATH:-}" ]]; then
     custom=1
   fi
   if [[ "$MODEL_PRESET" == auto ]]; then
@@ -643,7 +683,7 @@ select_model() {
       repo=unsloth/Qwen3.8-27B-GGUF file=Qwen3.8-27B-UD-Q4_K_M.gguf bytes=16464440224 ctx=32768
       revision=43f522df59109a037f64f1e29ab1eff5c00e8e1e
       sha=322e194ff79741c7baa497c240f677f54b201b0efab44ca8e50f122b39123482 ;;
-    nemotron) # the original NemoCode model
+    nemotron) # the original SYN-Coder model
       repo=S4MPL3BI4S/Nemotron-3-Nano-4B-Coding-Agent-GGUF
       file=Nemotron-3-Nano-4B-Coding-Agent-Q4_K_M.gguf bytes=2837073024
       revision=887ce639634143e784a966dc26b4df53486ae81d
@@ -654,34 +694,41 @@ select_model() {
       revision=659ee84acf247b242897af9a7cb646339ebeca24
       sha=59fcabeca6ade1b5a90b2230e7e174e7c6f7e9c8b7a79f0b4db3cc23326e3e32 ;;
     *)
-      echo "NEMO_MODEL_PRESET must be auto, mini, small, medium, large, nemotron, or gemma4" >&2
+      echo "SYN_CODER_MODEL_PRESET must be auto, mini, small, medium, large, nemotron, or gemma4" >&2
       exit 1 ;;
   esac
   if [[ "$custom" == 1 ]]; then
     # A user-chosen model: nothing about the preset's file applies to it.
     MODEL_PRESET=custom
     revision=main sha="" bytes=""
-    if [[ -n "${NEMO_MODEL_PATH:-}" && -z "${NEMO_MODEL_FILE:-}" ]]; then
-      file="$(basename "$NEMO_MODEL_PATH")"
+    if [[ -n "${SYN_CODER_MODEL_PATH:-}" && -z "${SYN_CODER_MODEL_FILE:-}" ]]; then
+      file="$(basename "$SYN_CODER_MODEL_PATH")"
     fi
   fi
-  MODEL_REPO="${NEMO_MODEL_REPO:-$repo}"
-  MODEL_FILE="${NEMO_MODEL_FILE:-$file}"
-  MODEL_PATH="${NEMO_MODEL_PATH:-$MODELS_DIR/$MODEL_FILE}"
-  MODEL_REVISION="${NEMO_MODEL_REVISION:-$revision}"
+  MODEL_REPO="${SYN_CODER_MODEL_REPO:-$repo}"
+  MODEL_FILE="${SYN_CODER_MODEL_FILE:-$file}"
+  MODEL_PATH="${SYN_CODER_MODEL_PATH:-$MODELS_DIR/$MODEL_FILE}"
+  if [[ -n "$LEGACY_DATA_ROOT" && -z "${SYN_CODER_MODEL_PATH:-}${SYN_CODER_MODELS_DIR:-}" && "$MODEL_FILE" != */* ]]; then
+    local legacy_model="$LEGACY_DATA_ROOT/models/$MODEL_FILE"
+    # Prefer a completed download over either partial. Break ties at the new path.
+    if [[ ! -f "$MODEL_PATH" && ( -f "$legacy_model" || ( ! -f "$MODEL_PATH.partial" && -f "$legacy_model.partial" ) ) ]]; then
+      MODEL_PATH="$legacy_model"
+    fi
+  fi
+  MODEL_REVISION="${SYN_CODER_MODEL_REVISION:-$revision}"
   # The pinned checksum only describes the pinned revision.
   if [[ "$MODEL_REVISION" != "$revision" ]]; then sha="" bytes=""; fi
   MODEL_SHA256="$sha"
   MODEL_BYTES="$bytes"
   MODEL_ALIAS="${MODEL_FILE%.gguf}"
   HF_URL="https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MODEL_FILE}"
-  CTX="${NEMO_CTX:-$ctx}"
+  CTX="${SYN_CODER_CTX:-$ctx}"
 }
 select_model
 
 model_prompt_allowed() {
-  [[ -t 0 && -t 2 && "${NEMO_MODEL_PRESET:-auto}" == auto && \
-     -z "${NEMO_MODEL_REPO:-}${NEMO_MODEL_FILE:-}${NEMO_MODEL_PATH:-}${NEMO_MODEL_REVISION:-}${NEMO_MODEL_SHA256:-}" ]]
+  [[ -t 0 && -t 2 && "${SYN_CODER_MODEL_PRESET:-auto}" == auto && \
+     -z "${SYN_CODER_MODEL_REPO:-}${SYN_CODER_MODEL_FILE:-}${SYN_CODER_MODEL_PATH:-}${SYN_CODER_MODEL_REVISION:-}${SYN_CODER_MODEL_SHA256:-}" ]]
 }
 
 download_model_with_choice() {
@@ -718,7 +765,7 @@ download_model_with_choice() {
     kill "$MODEL_DOWNLOAD_PID" 2>/dev/null || true
     wait "$MODEL_DOWNLOAD_PID" 2>/dev/null || true
     MODEL_DOWNLOAD_PID=""
-    NEMO_MODEL_PRESET="$choice"
+    SYN_CODER_MODEL_PRESET="$choice"
     select_model
     log "Selected model: ${MODEL_FILE} (preset ${MODEL_PRESET})"
     download_model
@@ -731,11 +778,11 @@ download_model_with_choice() {
 }
 
 ensure_writable_log() {
-  if [[ -n "${NEMO_SERVER_LOG:-}" ]]; then
+  if [[ -n "${SYN_CODER_SERVER_LOG:-}" ]]; then
     return 0
   fi
   if [[ -e "$SERVER_LOG" && ! -w "$SERVER_LOG" ]] || [[ ! -w "$(dirname "$SERVER_LOG")" ]]; then
-    SERVER_LOG="${TMPDIR:-/tmp}/nemocode-server.log"
+    SERVER_LOG="${TMPDIR:-/tmp}/syn-coder-server.log"
     log "Using writable server log: $SERVER_LOG"
   fi
 }
@@ -743,7 +790,7 @@ ensure_writable_log() {
 warn_if_root() {
   if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
     log "Warning: running as root breaks GPU access on many setups."
-    log "Prefer: ./start-nemo.sh   (without sudo)"
+    log "Prefer: ./start-syn-coder.sh   (without sudo)"
   fi
 }
 
@@ -781,7 +828,7 @@ warn_if_low_vram() {
           done || true
     fi
     if [[ "$GPU_LAYERS" != "auto" && "$GPU_LAYERS" != "all" ]]; then
-      log "  Tip: use NEMO_GPU_LAYERS=auto (default) or free VRAM from other apps."
+      log "  Tip: use SYN_CODER_GPU_LAYERS=auto (default) or free VRAM from other apps."
     fi
   fi
 }
@@ -794,7 +841,7 @@ wait_for_server() {
     log "Loading model; waiting for llama-server..."
   fi
   # Large models on a slow disk can take minutes to load.
-  for attempt in $(seq 1 "${NEMO_SERVER_START_TIMEOUT:-300}"); do
+  for attempt in $(seq 1 "${SYN_CODER_SERVER_START_TIMEOUT:-300}"); do
     if [[ -t 2 ]]; then
       printf '\r\033[2KLoading model... %s %ss' "${frames[$(( (attempt - 1) % 4 ))]}" "$((SECONDS - started))" >&2
     fi
@@ -829,13 +876,13 @@ start_server() {
   # while ours fails to bind, and the agent would talk to the wrong model.
   if curl -fsS --max-time 2 "http://${HOST}:${PORT}/health" >/dev/null 2>&1; then
     log "A server is already answering on ${HOST}:${PORT}."
-    log "Set NEMO_ATTACH=1 to use it, or choose another NEMO_PORT."
+    log "Set SYN_CODER_ATTACH=1 to use it, or choose another SYN_CODER_PORT."
     return 1
   fi
 
   local -a args=(
     --model "$MODEL_PATH"
-    --alias "${NEMO_MODEL:-$MODEL_ALIAS}"
+    --alias "${SYN_CODER_MODEL:-$MODEL_ALIAS}"
     --host "$HOST"
     --port "$PORT"
     --ctx-size "$CTX"
@@ -860,13 +907,13 @@ start_server() {
     args+=(--chat-template-file "$gemma_template")
   fi
 
-  if [[ "${NEMO_IDLE_TIMEOUT_SECS:-0}" != "0" ]]; then
+  if [[ "${SYN_CODER_IDLE_TIMEOUT_SECS:-0}" != "0" ]]; then
     local help_text
     help_text="$(LD_LIBRARY_PATH="$LLAMA_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$llama_server" --help 2>&1)"
     if [[ "$help_text" == *--sleep-idle-seconds* ]]; then
-      args+=(--sleep-idle-seconds "$NEMO_IDLE_TIMEOUT_SECS")
+      args+=(--sleep-idle-seconds "$SYN_CODER_IDLE_TIMEOUT_SECS")
     else
-      log "This runtime has no idle-sleep flag; upgrade or leave NEMO_IDLE_TIMEOUT_SECS=0"; return 1
+      log "This runtime has no idle-sleep flag; upgrade or leave SYN_CODER_IDLE_TIMEOUT_SECS=0"; return 1
     fi
   fi
 
@@ -905,40 +952,40 @@ start_server() {
 
 run_agent() {
 
-  export NEMO_BASE_URL="${NEMO_BASE_URL:-http://${HOST}:${PORT}/v1}"
-  export NEMO_MODEL="${NEMO_MODEL:-$MODEL_ALIAS}"
-  export NEMO_API_KEY="${NEMO_API_KEY:-local}"
+  export SYN_CODER_BASE_URL="${SYN_CODER_BASE_URL:-http://${HOST}:${PORT}/v1}"
+  export SYN_CODER_MODEL="${SYN_CODER_MODEL:-$MODEL_ALIAS}"
+  export SYN_CODER_API_KEY="${SYN_CODER_API_KEY:-local}"
   # So the CLI budgets prompt size against the same context window as llama-server.
-  export NEMO_CTX="${CTX}"
+  export SYN_CODER_CTX="${CTX}"
 
   log
-  log "Launching NemoCode..."
-  log "Endpoint: ${NEMO_BASE_URL}"
-  log "Model:    ${NEMO_MODEL}"
-  log "Context:  ${NEMO_CTX}"
+  log "Launching SYN-Coder..."
+  log "Endpoint: ${SYN_CODER_BASE_URL}"
+  log "Model:    ${SYN_CODER_MODEL}"
+  log "Context:  ${SYN_CODER_CTX}"
   log
 
-  if [[ -n "${NEMO_CLI:-}" ]]; then
-    "$NEMO_CLI" --workspace "$WORKSPACE" "$@"
+  if [[ -n "${SYN_CODER_CLI:-}" ]]; then
+    "$SYN_CODER_CLI" --workspace "$WORKSPACE" "$@"
   elif [[ -f "$ROOT/Cargo.toml" ]]; then
     # Cargo checks freshness cheaply; never launch an executable from older source.
     require_cmd cargo "Install a release bundle or Rust to build the CLI."
     cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" --target-dir "$ROOT/target" || return
-    "$ROOT/target/release/nemocode" --workspace "$WORKSPACE" "$@"
-  elif [[ -x "$ROOT/../../bin/nemocode" ]]; then
-    "$ROOT/../../bin/nemocode" --workspace "$WORKSPACE" "$@"
-  elif command -v nemocode >/dev/null 2>&1; then
-    nemocode --workspace "$WORKSPACE" "$@"
+    "$ROOT/target/release/syn-coder" --workspace "$WORKSPACE" "$@"
+  elif [[ -x "$ROOT/../../bin/syn-coder" ]]; then
+    "$ROOT/../../bin/syn-coder" --workspace "$WORKSPACE" "$@"
+  elif command -v syn-coder >/dev/null 2>&1; then
+    syn-coder --workspace "$WORKSPACE" "$@"
   else
-    log "NemoCode binary not found. Install the release bundle or set NEMO_CLI."; return 1
+    log "SYN-Coder binary not found. Install the release bundle or set SYN_CODER_CLI."; return 1
   fi
 }
 
 main() {
   print_banner
-  log "NemoCode startup"
+  log "SYN-Coder startup"
   log "Model: ${MODEL_FILE} (preset ${MODEL_PRESET}; ${MODEL_REPO})"
-  log "       Override with NEMO_MODEL_PRESET=mini|small|medium|large|nemotron|gemma4"
+  log "       Override with SYN_CODER_MODEL_PRESET=mini|small|medium|large|nemotron|gemma4"
   log
 
   mkdir -p "$DATA_ROOT"
@@ -955,11 +1002,11 @@ main() {
     --model-install) download_model; return ;;
     --runtime-install) ensure_llama_server; return ;;
     --runtime-update)
-      [[ -n "$LLAMA_RELEASE" ]] || { log "Set NEMO_LLAMA_RELEASE to the explicit release to install."; return 1; }
+      [[ -n "$LLAMA_RELEASE" ]] || { log "Set SYN_CODER_LLAMA_RELEASE to the explicit release to install."; return 1; }
       install_llama_server; return ;;
   esac
 
-  if [[ "${NEMO_ATTACH:-0}" == "1" ]]; then
+  if [[ "${SYN_CODER_ATTACH:-0}" == "1" ]]; then
     run_agent "$@"; return
   fi
 

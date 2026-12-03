@@ -1,8 +1,8 @@
-# NemoCode
+# SYN-Coder
 
 Python-first local coding agent.
 
-NemoCode is a Rust CLI harness optimized for Python development: streaming chat,
+SYN-Coder is a Rust CLI harness optimized for Python development: streaming chat,
 pytest/ruff helpers, diagnostics via basedpyright/pyright (with local fallbacks),
 bash/filesystem navigation, and Tab path autocomplete. Other languages still work
 through file tools and bash. The launcher picks an open-weight model sized for
@@ -10,12 +10,12 @@ the machine it runs on, from a 1.3 GB model for small laptops up to a 16.5 GB
 model for a 24 GB GPU. See [Model](#model).
 
 ```
-┳┓┏┓┳┳┓┏┓┏┓┏┓┳┓┏┓
-┃┃┣ ┃┃┃┃┃┃ ┃┃┃┃┣ 
-┛┗┗┛┛ ┗┗┛┗┛┗┛┻┛┗┛
+╭───────────────────╮
+│   >_  SYN-Coder   │
+╰───────────────────╯
 ```
 
-![NemoCode Python-first welcome screen](docs/assets/session.png)
+![SYN-Coder Python-first welcome screen](docs/assets/session.png)
 
 ## What it does
 
@@ -28,7 +28,7 @@ model for a 24 GB GPU. See [Model](#model).
 - Loading and thinking indicators with elapsed time while you wait
 - Multi-step tool loop for files, directories, and bash (other languages via bash/files)
 - Workspace permission modes: `read-only`, `workspace`, `trusted`
-- Headless `nemocode run`, durable sessions, and management commands (`doctor`, `status`, `bench`)
+- Headless `syn-coder run`, durable sessions, and management commands (`doctor`, `status`, `bench`)
 - Vybrid-style filesystem navigation (`/cd`, `/pwd`, `!`, `!cd`, `!command`)
 - Tab autocomplete for filesystem paths
 - **Ctrl+I** to interrupt the agent mid-task and steer it without restarting the session
@@ -57,21 +57,21 @@ checks, even though the model downloader also supports `wget`.
 ## Quick start
 
 ```bash
-git clone https://github.com/SampleBias/nemocode.git
-cd nemocode
-chmod +x start-nemo.sh
-./start-nemo.sh
+git clone https://github.com/SampleBias/SYN-Coder.git
+cd SYN-Coder
+chmod +x start-syn-coder.sh
+./start-syn-coder.sh
 ```
 
 The startup script will:
 
-1. Print the NemoCode banner
-2. Load literal `NEMO_*` values from `.env` (environment wins)
+1. Read literal `SYN_CODER_*` settings from `.env` (the environment takes precedence)
+2. Print the SYN-Coder banner and the model preset selected for this machine
 3. Install `llama-server` automatically if it is not already available
-4. Pick a model preset for this machine and download its GGUF into `models/` if
-   missing (resumable, and checked against the publisher's SHA-256)
+4. Download the selected GGUF into `models/` if missing (resumable, and
+   checked against the publisher's SHA-256)
 5. Start `llama-server` with `--jinja` (required for tool calling)
-6. Build and launch the NemoCode CLI against `http://127.0.0.1:8080/v1`
+6. Build and launch the SYN-Coder CLI against `http://127.0.0.1:8080/v1`
 
 The launcher checks available disk space before a model download, resumes an
 interrupted download, and moves a file with a failed checksum aside. It also
@@ -79,20 +79,25 @@ stops if another server responds to the health check on its configured port. A
 source checkout is rebuilt before launch so an older CLI binary is not used by
 accident.
 
-![First-run model download](docs/assets/startup-download.png)
+This example uses `SYN_CODER_MODEL_PRESET=mini`. The launcher downloads the
+Qwen3.5-2B GGUF and verifies its SHA-256 before use:
 
-![Local model server ready and NemoCode launching](docs/assets/startup-ready.png)
+![SYN-Coder launcher downloading and verifying Qwen3.5-2B](docs/assets/startup-download.png)
+
+The CPU server then passes its health check on the configured local port,
+allowing the launcher to open the CLI:
+
+![SYN-Coder launcher confirming local server readiness and showing the CLI endpoint](docs/assets/startup-ready.png)
 
 ### Choosing an experimental model
 
 On an interactive launch with automatic model selection, the launcher begins
 preparing the default model and asks whether to try an experimental model.
 
-![Selecting the experimental Gemma 4 model and downloading it](docs/assets/experimental-model-selection.png)
+![SYN-Coder asking whether to keep Qwen or switch to Nemotron 4B or Gemma 4](docs/assets/experimental-model-selection.png)
 
-In this example, the automatically selected Qwen model is already present. The
-user enters `y` at the prompt, then chooses `2` for the Gemma 4 coding agent;
-the launcher switches models and shows the download in progress.
+Here the launcher is preparing the default Qwen download. Entering `y` opens
+the menu; no experimental model has been selected yet.
 
 To try an experimental model yourself:
 
@@ -109,25 +114,25 @@ commands and attach mode.
 
 ## Windows
 
-NemoCode runs natively on Windows 10 and 11. It needs
+SYN-Coder runs natively on Windows 10 and 11. It needs
 [Git for Windows](https://gitforwindows.org/), because the launcher and the
 agent's shell tool both use its bash, and [Rust](https://rustup.rs/) to build
 the CLI. From **Git Bash**:
 
 ```bash
-git clone https://github.com/SampleBias/nemocode.git
-cd nemocode
-./start-nemo.sh
+git clone https://github.com/SampleBias/SYN-Coder.git
+cd SYN-Coder
+./start-syn-coder.sh
 ```
 
 - The launcher selects the Vulkan build of `llama-server` when Vulkan is
   detected, and otherwise selects the CPU build. To select a backend yourself,
-  use `NEMO_LLAMA_BACKEND=vulkan`, `cuda`, or `cpu`. The CUDA build also
+  use `SYN_CODER_LLAMA_BACKEND=vulkan`, `cuda`, or `cpu`. The CUDA build also
   downloads its runtime libraries.
 - GPU memory for the model preset is read from `nvidia-smi`. With another GPU
-  brand, choose `NEMO_MODEL_PRESET` yourself if the automatic choice is too small.
+  brand, choose `SYN_CODER_MODEL_PRESET` yourself if the automatic choice is too small.
 - Shell commands run through Git's bash, not `cmd` or PowerShell. If bash is
-  installed somewhere unusual, point `NEMO_BASH` at `bash.exe`.
+  installed somewhere unusual, point `SYN_CODER_BASH` at `bash.exe`.
 - Python tools look for a virtualenv's `Scripts\python.exe`, then `python`,
   `py`, and finally `python3`.
 - Session directories do not have the Unix `0700` access restrictions on
@@ -135,26 +140,48 @@ cd nemocode
 
 ## Launch rule
 
-From a source checkout, `./start-nemo.sh` is the supported way to install the
+From a source checkout, `./start-syn-coder.sh` is the supported way to install the
 runtime, download the GGUF, start `llama-server`, and launch the CLI.
 
-The CLI itself can target any workspace:
+The CLI can target any workspace. The commands below assume `syn-coder` is on
+your `PATH`; from a source checkout, use `./target/release/syn-coder` after the
+launcher has built it:
 
 ```bash
-nemocode --workspace ~/my_flask_app
-nemocode run --workspace ~/my_flask_app --prompt "Add a /health endpoint"
+syn-coder --workspace ~/my_flask_app
+syn-coder run --workspace ~/my_flask_app --prompt "Add a /health endpoint"
 ```
 
-Packaged installs (`scripts/package.sh`) store the model and `llama-server` under
-`XDG_DATA_HOME/nemocode` (or `~/.local/share/nemocode`) instead of the checkout.
+Packaged installs store new models and `llama-server` under
+`$XDG_DATA_HOME/syn-coder` (default: `~/.local/share/syn-coder`). Source
+checkouts keep using their own `models/` and `.vendor/llama.cpp/`.
+
+### Upgrading an existing installation
+
+- **Configuration:** Rename the `NEMO_` prefix to `SYN_CODER_` when convenient.
+  CLI flags override the process environment, which overrides the selected
+  `.env` file, which overrides defaults. Within the environment or within
+  the file, the `SYN_CODER_` spelling wins. For example, an exported
+  `NEMO_PERMISSION=read-only` still beats `SYN_CODER_PERMISSION=workspace` in
+  `.env`. Both spellings have the same trust restrictions.
+- **Sessions:** New journals go under `$XDG_STATE_HOME/syn-coder/sessions/`
+  (default: `~/.local/state/syn-coder/sessions/`). To continue an old session,
+  pass `syn-coder run --workspace ORIGINAL_WORKSPACE --resume ORIGINAL_PATH`,
+  replacing `ORIGINAL_PATH` with the old session directory itself, for example
+  `~/.local/state/nemocode/sessions/<id>`. Leave the directory in place.
+- **Packaged models and runtime:** When a model or runtime is missing from
+  the new cache, the launcher looks for it in the old `nemocode` data root
+  and uses it in place. Explicit model or runtime locations take precedence.
+  You do not need to move, copy, or delete the old installation.
 
 ## Usage
 
+At the REPL, navigate to your project and ask for a change. These are example
+inputs; `You […]>` shows the name of the current directory:
+
 ```text
-You [nemocode]> /cd ~/my_flask_app
-Python project detected (pyproject.toml)
+You [SYN-Coder]> /cd ~/my_flask_app
 You [my_flask_app]> Add a /health endpoint and a pytest for it
-Nemo> (reads files → edits → python_diagnostics → run_pytest)
 You [my_flask_app]> /add app/
 You [my_flask_app]> Refactor the routes module and keep tests green
 You [my_flask_app]> exit
@@ -200,14 +227,12 @@ command is executing. Long-running bash commands are killed when interrupted.
 Example:
 
 ```text
-You [nemocode]> Build a small Flask app in test_app/
-Nemo> (generating…)
+You [SYN-Coder]> Build a small Flask app in test_app/
 ^I
-── Interrupted (Ctrl+I) ──
+── Interrupted ──
 Enter guidance for the agent. Empty line = continue without notes.
-You [nemocode]> Use plain HTML templates, no Jinja macros
+Guide [SYN-Coder]> Use plain HTML templates, no Jinja macros
 Guidance recorded — resuming.
-Nemo> (continues with your correction)
 ```
 
 ### Tab autocomplete
@@ -242,7 +267,7 @@ Plus file tools:
 - `create_file` / `create_multiple_files` (does not overwrite existing files)
 - `edit_file` (one or several non-overlapping unique replacements, committed atomically against one revision)
 
-Permission modes (`NEMO_PERMISSION` / `--permission`):
+Permission modes (`SYN_CODER_PERMISSION` / `--permission`):
 
 | Mode | Native file tools | Project checkers (`pytest`, `unittest`, `ruff`, diagnostics) | `execute_bash_command` / `run_python` |
 | --- | --- | --- | --- |
@@ -253,7 +278,7 @@ Permission modes (`NEMO_PERMISSION` / `--permission`):
 In trusted mode, the agent can run shell commands and Python with your user
 account's permissions, including outside the workspace. To restrict native file
 operations and disable agent shell commands for a launch, use
-`NEMO_PERMISSION=workspace ./start-nemo.sh`; use `read-only` to restrict it
+`SYN_CODER_PERMISSION=workspace ./start-syn-coder.sh`; use `read-only` to restrict it
 further. Project checkers in workspace mode still execute project code.
 
 ### Python tooling
@@ -275,27 +300,27 @@ pip install basedpyright
 # provides basedpyright-langserver
 ```
 
-Set `NEMO_PYTHON_LSP=off` to skip LSP entirely, or override the command with
-`NEMO_PYTHON_LSP_COMMAND`. The LSP protocol itself is local-only; internet is only
+Set `SYN_CODER_PYTHON_LSP=off` to skip LSP entirely, or override the command with
+`SYN_CODER_PYTHON_LSP_COMMAND`. The LSP protocol itself is local-only; internet is only
 needed to install the server or fetch Python packages.
 
 ## Performance
 
-NemoCode includes bounded resource controls and inference-efficiency mechanisms.
+SYN-Coder includes bounded resource controls and inference-efficiency mechanisms.
 These are not a guarantee of faster or more accurate coding; see the
-[edge validation report](docs/edge-review-2026-09-28.md) for measured results and limits.
+[edge validation report](https://github.com/SampleBias/SYN-Coder/blob/master/docs/edge-review-2026-09-28.md) for measured results and limits.
 
 | Feature | What it does |
 | --- | --- |
 | Default `max_tokens` 4096 | Smaller completion budget for faster tool turns |
-| Sticky history budget | Keeps a stable prompt prefix; default ~12k tokens (`NEMO_CONTEXT_BUDGET`) |
+| Sticky history budget | Keeps a stable prompt prefix; default ~12k tokens (`SYN_CODER_CONTEXT_BUDGET`) |
 | Measured context compaction | Uses the server's rendered token count before trimming older history; preserves the latest tool result |
 | Experimental non-thinking coding turns | Disables the model template's thinking prefix and stops at one complete XML tool call; live coding reliability remains under investigation |
 | Tool-result compaction | Context-scaled aggregate JSON limit; preserve complete source lines and retrieve omitted evidence from session artifacts |
 | Loading and thinking indicators | Show elapsed time and the last response's speed in Tp/s when available (`~` means approximate) |
 | Tool-call stream feedback | Single-line args spinner (name × count · size) while tool JSON streams |
 | Tool-call stream guards | Rejects incomplete/runaway calls; bounded protocol recovery and accounting for interrupted generation |
-| SSE idle timeout | Aborts if no SSE chunk for 5 minutes (`NEMO_SSE_IDLE_TIMEOUT_SECS`; `0` = forever) |
+| SSE idle timeout | Aborts if no SSE chunk for 5 minutes (`SYN_CODER_SSE_IDLE_TIMEOUT_SECS`; `0` = forever) |
 | Bash / parallel progress | Elapsed spinner for bash; spinner + done line for parallel reads |
 | SESSION LOCATION + PYTHON PROJECT | Injects cwd/root (and Python markers when detected) on user turns |
 | Parallel read-only tools | Runs multiple reads/lists in one round concurrently |
@@ -311,84 +336,90 @@ Copy `.env.example` to `.env` if you want persistent overrides.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `NEMO_BASE_URL` | `http://127.0.0.1:8080/v1` | Local OpenAI-compatible base URL |
-| `NEMO_MODEL` | the GGUF file name, e.g. `Qwen3.5-4B-Q4_K_M` | Model id sent to the server |
-| `NEMO_API_KEY` | `local` | Optional; unused unless the server enforces auth |
-| `NEMO_MAX_TOKENS` | `4096` | Max completion tokens per model request |
-| `NEMO_MAX_CONTINUATIONS` | `2` | Auto-resume when output hits the token limit |
-| `NEMO_TOOL_ROUNDS` | `32` | Max tool-call rounds per user turn |
-| `NEMO_TASK_TOKENS` | `16384` | Max generated tokens for one user task |
-| `NEMO_TASK_TIMEOUT_SECS` | `900` | Wall-clock budget for one user task |
-| `NEMO_PERMISSION` | `trusted` | `read-only` / `workspace` / `trusted` |
-| `NEMO_TEMPERATURE` | `0.6` | Sampling temperature |
-| `NEMO_TOP_P` | `0.95` | Nucleus sampling |
-| `NEMO_TOP_K` | `20` | Top-k sampling (the Qwen model cards recommend 20) |
-| `NEMO_SEED` | `-1` | Server seed (`-1` leaves sampling unseeded) |
-| `NEMO_THINKING` | `off` | Set `on` to opt into template thinking; reasoning text never executes tools |
-| `NEMO_CONTEXT_BUDGET` | `NEMO_CTX - NEMO_MAX_TOKENS - 512` | Max prompt tokens (messages + tool schemas); auto-compacts/retries on overflow |
-| `NEMO_SSE_IDLE_TIMEOUT_SECS` | `300` (5 min) | Abort if the SSE stream stalls; `0` waits forever |
-| `NEMO_PYTHON_LSP` | `auto` | `auto` / `off` / path-or-command for the Python language server |
-| `NEMO_PYTHON_LSP_COMMAND` | unset | Optional full command (for example `basedpyright-langserver --stdio`) |
-| `NEMO_WORKSPACE` | current directory | Workspace root; also `--workspace PATH` |
-| `NEMO_SESSION_DIR` | `~/.local/state/nemocode/sessions/<id>` | Durable journal + checkpoint directory |
-| `NEMO_CONFIG` | `$NEMO_WORKSPACE/.env` | Literal `NEMO_*` key=value file (not shell) |
-| `NEMO_LEGACY_TEXT_TOOLS` | on | Run a complete XML tool call the server left in the reply text; `0` disables |
+| `SYN_CODER_BASE_URL` | `http://127.0.0.1:8080/v1` | Local OpenAI-compatible base URL |
+| `SYN_CODER_MODEL` | the GGUF file name, e.g. `Qwen3.5-4B-Q4_K_M` | Model id sent to the server |
+| `SYN_CODER_API_KEY` | `local` | Optional; unused unless the server enforces auth |
+| `SYN_CODER_MAX_TOKENS` | `4096` | Max completion tokens per model request |
+| `SYN_CODER_MAX_CONTINUATIONS` | `2` | Auto-resume when output hits the token limit |
+| `SYN_CODER_TOOL_ROUNDS` | `32` | Max tool-call rounds per user turn |
+| `SYN_CODER_TASK_TOKENS` | `16384` | Max generated tokens for one user task |
+| `SYN_CODER_TASK_TIMEOUT_SECS` | `900` | Wall-clock budget for one user task |
+| `SYN_CODER_PERMISSION` | `trusted` | `read-only` / `workspace` / `trusted` |
+| `SYN_CODER_TEMPERATURE` | `0.6` | Sampling temperature |
+| `SYN_CODER_TOP_P` | `0.95` | Nucleus sampling |
+| `SYN_CODER_TOP_K` | `20` | Top-k sampling (the Qwen model cards recommend 20) |
+| `SYN_CODER_SEED` | `-1` | Server seed (`-1` leaves sampling unseeded) |
+| `SYN_CODER_THINKING` | `off` | Set `on` to opt into template thinking; reasoning text never executes tools |
+| `SYN_CODER_CONTEXT_BUDGET` | `SYN_CODER_CTX - SYN_CODER_MAX_TOKENS - 512` | Max prompt tokens (messages + tool schemas); auto-compacts/retries on overflow |
+| `SYN_CODER_SSE_IDLE_TIMEOUT_SECS` | `300` (5 min) | Abort if the SSE stream stalls; `0` waits forever |
+| `SYN_CODER_PYTHON_LSP` | `auto` | `auto` / `off` / path-or-command for the Python language server |
+| `SYN_CODER_PYTHON_LSP_COMMAND` | unset | Optional full command (for example `basedpyright-langserver --stdio`) |
+| `SYN_CODER_WORKSPACE` | current directory | Workspace root; also `--workspace PATH` |
+| `SYN_CODER_SESSION_DIR` | `~/.local/state/syn-coder/sessions/<id>` | Durable journal + checkpoint directory |
+| `SYN_CODER_CONFIG` | `$SYN_CODER_WORKSPACE/.env` | Literal `SYN_CODER_*` key=value file (not shell) |
+| `SYN_CODER_LEGACY_TEXT_TOOLS` | on | Run a complete XML tool call the server left in the reply text; `0` disables |
 
-A `.env` that is merely found in another workspace cannot set privileged options:
-`NEMO_PERMISSION=trusted` and settings that name an executable
-(`NEMO_PYTHON_LSP_COMMAND`, `NEMO_LLAMA_SERVER`, `NEMO_CLI`, ...) are ignored
-there with a warning. Set them in the environment, in the NemoCode checkout's own
-`.env`, or in a file you select with `NEMO_CONFIG` / `--config`.
+An implicitly discovered workspace `.env` cannot grant trusted permission or
+choose an executable. For example, the CLI ignores `SYN_CODER_PERMISSION=trusted`
+and `SYN_CODER_PYTHON_LSP_COMMAND` in such a file and prints a warning. Set
+these in the shell, or select a trusted file explicitly:
 
-Launcher overrides for `./start-nemo.sh`:
+```bash
+syn-coder --config /path/to/settings.env            # CLI settings
+SYN_CODER_CONFIG=/path/to/settings.env ./start-syn-coder.sh  # launcher settings
+```
+
+The source launcher also trusts its own checkout's `.env` when launched there.
+
+Launcher overrides for `./start-syn-coder.sh`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `NEMO_MODEL_PRESET` | `auto` | `mini`, `small`, `medium`, `large`, `nemotron`, or `gemma4`; `auto` picks by RAM/VRAM |
-| `NEMO_MODEL_REPO` / `NEMO_MODEL_FILE` | from the preset | Any other Hugging Face GGUF with a tool-calling template |
-| `NEMO_MODEL_PATH` | `models/<preset file>` | Local GGUF path |
-| `NEMO_MODEL_REVISION` | pinned per preset | Repository revision; `main` follows upstream without the pinned checksum |
-| `NEMO_MODEL_SHA256` | pinned per preset | Expected SHA-256 of the GGUF |
-| `NEMO_SERVER_START_TIMEOUT` | `300` | Seconds to wait for the model to load |
-| `NEMO_HOST` / `NEMO_PORT` | `127.0.0.1` / `8080` | Server bind address |
-| `NEMO_CTX` | `16384` (`32768` for `large`) | Context size |
-| `NEMO_GPU_LAYERS` | `auto` | GPU offload layers (`0` for CPU; `auto` / `fit` for low-VRAM) |
-| `NEMO_THREADS` | unset | Optional CPU thread count |
-| `NEMO_PARALLEL` | `1` | Server slots (1 = full context for single-agent use) |
-| `NEMO_FLASH_ATTN` | `on` | Flash Attention (`on` / `off` / `auto`) |
-| `NEMO_BATCH` | `2048` | Logical batch size for prefill |
-| `NEMO_UBATCH` | `512` | Physical micro-batch size |
-| `NEMO_CACHE_TYPE_K` / `NEMO_CACHE_TYPE_V` | `q8_0` | KV cache element types |
-| `NEMO_MLOCK` | unset | Set `1` to pin the model in RAM (`--mlock`) |
-| `NEMO_LLAMA_SERVER` | auto-detect / auto-install | Path to `llama-server` |
-| `NEMO_LLAMA_BACKEND` | auto | Force `cpu`, `vulkan`, `cuda`, or `rocm` for auto-install |
-| `NEMO_LLAMA_RELEASE` | latest | Pin a llama.cpp release tag (for example `b10043`) |
-| `NEMO_VENDOR_DIR` | `.vendor/llama.cpp` | Where auto-installed binaries are stored |
+| `SYN_CODER_MODEL_PRESET` | `auto` | `mini`, `small`, `medium`, `large`, `nemotron`, or `gemma4`; `auto` picks by RAM/VRAM |
+| `SYN_CODER_MODEL_REPO` / `SYN_CODER_MODEL_FILE` | from the preset | Any other Hugging Face GGUF with a tool-calling template |
+| `SYN_CODER_MODEL_PATH` | `models/<preset file>` | Local GGUF path |
+| `SYN_CODER_MODEL_REVISION` | pinned per preset | Repository revision; `main` follows upstream without the pinned checksum |
+| `SYN_CODER_MODEL_SHA256` | pinned per preset | Expected SHA-256 of the GGUF |
+| `SYN_CODER_SERVER_START_TIMEOUT` | `300` | Seconds to wait for the model to load |
+| `SYN_CODER_HOST` / `SYN_CODER_PORT` | `127.0.0.1` / `8080` | Server bind address |
+| `SYN_CODER_CTX` | `16384` (`32768` for `large`) | Context size |
+| `SYN_CODER_GPU_LAYERS` | `auto` | GPU offload layers (`0` for CPU; `auto` / `fit` for low-VRAM) |
+| `SYN_CODER_THREADS` | unset | Optional CPU thread count |
+| `SYN_CODER_PARALLEL` | `1` | Server slots (1 = full context for single-agent use) |
+| `SYN_CODER_FLASH_ATTN` | `on` | Flash Attention (`on` / `off` / `auto`) |
+| `SYN_CODER_BATCH` | `2048` | Logical batch size for prefill |
+| `SYN_CODER_UBATCH` | `512` | Physical micro-batch size |
+| `SYN_CODER_CACHE_TYPE_K` / `SYN_CODER_CACHE_TYPE_V` | `q8_0` | KV cache element types |
+| `SYN_CODER_MLOCK` | unset | Set `1` to pin the model in RAM (`--mlock`) |
+| `SYN_CODER_LLAMA_SERVER` | auto-detect / auto-install | Path to `llama-server` |
+| `SYN_CODER_LLAMA_BACKEND` | auto | Force `cpu`, `vulkan`, `cuda`, or `rocm` for auto-install |
+| `SYN_CODER_LLAMA_RELEASE` | latest | Pin a llama.cpp release tag (for example `b10043`) |
+| `SYN_CODER_VENDOR_DIR` | `.vendor/llama.cpp` | Where auto-installed binaries are stored |
 
 Example CPU-only launch:
 
 ```bash
-NEMO_GPU_LAYERS=0 NEMO_CTX=8192 ./start-nemo.sh
+SYN_CODER_GPU_LAYERS=0 SYN_CODER_CTX=8192 ./start-syn-coder.sh
 ```
 
 Starting-point hardware profiles (measure on the target device before relying on them):
 
 ```bash
-set -a && source profiles/cpu-small.env && set +a && ./start-nemo.sh
-set -a && source profiles/balanced.env && set +a && ./start-nemo.sh
+set -a && source profiles/cpu-small.env && set +a && ./start-syn-coder.sh
+set -a && source profiles/balanced.env && set +a && ./start-syn-coder.sh
 ```
 
 ## CLI
 
-After `llama-server` is up (or after `./start-nemo.sh`):
+After `llama-server` is up (or after `./start-syn-coder.sh`):
 
 ```text
-nemocode [chat] --workspace PATH
-nemocode run --workspace PATH --prompt TEXT [--permission read-only|workspace|trusted]
-nemocode --resume SESSION_DIR [--prompt TEXT] run
-nemocode doctor | status | config | bench
-nemocode runtime install|start|update
-nemocode model install|verify
+syn-coder [chat] --workspace PATH
+syn-coder run --workspace PATH --prompt TEXT [--permission read-only|workspace|trusted]
+syn-coder --resume SESSION_DIR [--prompt TEXT] run
+syn-coder doctor | status | config | bench
+syn-coder runtime install|start|update
+syn-coder model install|verify
 ```
 
 Headless `run` prints one JSON object to stdout and writes a durable journal.
@@ -409,8 +440,8 @@ cargo run --release -- run --workspace ~/my_flask_app --prompt "Add a /health en
 If the server is already running:
 
 ```bash
-export NEMO_BASE_URL=http://127.0.0.1:8080/v1
-export NEMO_MODEL=Qwen3.5-4B-Q4_K_M
+export SYN_CODER_BASE_URL=http://127.0.0.1:8080/v1
+export SYN_CODER_MODEL=Qwen3.5-4B-Q4_K_M
 cargo run --release -- --workspace "$PWD"
 ```
 
@@ -434,8 +465,8 @@ llama-server \
 
 ## Model
 
-`./start-nemo.sh` chooses a preset from the machine's memory. Set
-`NEMO_MODEL_PRESET` to choose yourself.
+`./start-syn-coder.sh` chooses a preset from the machine's memory. Set
+`SYN_CODER_MODEL_PRESET` to choose yourself.
 
 | Preset | Model (Q4 GGUF) | Download | Picked automatically for | License |
 | --- | --- | ---: | --- | --- |
@@ -443,7 +474,7 @@ llama-server \
 | `small` | [Qwen3.5-4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) | 2.7 GB | 3,500–6,999 MiB detected GPU memory, or the default when no larger GPU or low RAM is detected | Apache-2.0 |
 | `medium` | [Qwen3.5-9B](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) | 5.7 GB | 7,000–21,999 MiB detected GPU memory | Apache-2.0 |
 | `large` | [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) | 16.5 GB | 22,000 MiB or more detected GPU memory | Apache-2.0 |
-| `nemotron` | [Nemotron-3-Nano-4B-Coding-Agent](https://huggingface.co/S4MPL3BI4S/Nemotron-3-Nano-4B-Coding-Agent-GGUF) | 2.8 GB | never; the original NemoCode model | NVIDIA Nemotron Open Model License |
+| `nemotron` | [Nemotron-3-Nano-4B-Coding-Agent](https://huggingface.co/S4MPL3BI4S/Nemotron-3-Nano-4B-Coding-Agent-GGUF) | 2.8 GB | never; original coding-agent preset | NVIDIA Nemotron Open Model License |
 | `gemma4` | [Gemma 4 coding agent](https://huggingface.co/S4MPL3BI4S/gemma4-coding-agent) | 5.34 GB | never; experimental opt-in | See model repository |
 
 How the choice is made:
@@ -464,8 +495,8 @@ Why these models: all four share the XML tool-call template this harness already
 handles (`<tool_call><function=...>`), expose the same `enable_thinking` switch,
 and are Apache-2.0. The original Nemotron fine-tune passed at most one of the
 four fixtures in this repository's recorded runs
-([November evaluation](docs/validation/2026-11-02-harness-evaluation.md)); it
-stays available as `NEMO_MODEL_PRESET=nemotron`.
+([November evaluation](https://github.com/SampleBias/SYN-Coder/blob/master/docs/validation/2026-11-02-harness-evaluation.md)); it
+stays available as `SYN_CODER_MODEL_PRESET=nemotron`.
 
 Not yet measured: the new presets have not been run through `evals/run.py`. The
 selection rests on the model cards, published benchmarks, and the template
@@ -474,13 +505,13 @@ match, so record a baseline on your hardware before relying on it.
 To choose the original model explicitly, run:
 
 ```bash
-NEMO_MODEL_PRESET=nemotron ./start-nemo.sh
+SYN_CODER_MODEL_PRESET=nemotron ./start-syn-coder.sh
 ```
 
 To try the Gemma 4 coding-agent fine-tune, run:
 
 ```bash
-NEMO_MODEL_PRESET=gemma4 ./start-nemo.sh
+SYN_CODER_MODEL_PRESET=gemma4 ./start-syn-coder.sh
 ```
 
 This selects the text-only Q4_K_M GGUF. Because its embedded template does not
@@ -499,28 +530,28 @@ Apache-2.0; see [templates/LICENSE-APACHE-2.0](templates/LICENSE-APACHE-2.0).
 To check template rendering with a local llama-server and GGUF, run:
 
 ```bash
-NEMO_TEST_LLAMA_SERVER=/path/to/llama-server NEMO_TEST_GGUF=/path/to/model.gguf \
+SYN_CODER_TEST_LLAMA_SERVER=/path/to/llama-server SYN_CODER_TEST_GGUF=/path/to/model.gguf \
   python3 -m unittest discover -s tests -p test_gemma4_template.py
 ```
 
 Any other GGUF whose chat template supports tool calling works too:
 
 ```bash
-NEMO_MODEL_REPO=ibm-granite/granite-4.2-3b-GGUF \
-NEMO_MODEL_FILE=granite-4.2-3b-Q4_K_M.gguf ./start-nemo.sh
+SYN_CODER_MODEL_REPO=ibm-granite/granite-4.2-3b-GGUF \
+SYN_CODER_MODEL_FILE=granite-4.2-3b-Q4_K_M.gguf ./start-syn-coder.sh
 ```
 
-Model weights are governed by their own licenses, linked above. The NemoCode
+Model weights are governed by their own licenses, linked above. The SYN-Coder
 harness itself is MIT-licensed.
 
 ## Project layout
 
 ```text
-nemocode/
+SYN-Coder/
   Cargo.toml
   LICENSE
   README.md
-  start-nemo.sh
+  start-syn-coder.sh
   .env.example
   src/main.rs           # REPL, streaming, tool loop
   src/process.rs        # bounded subprocess capture
@@ -557,13 +588,13 @@ add `--list` to list its tasks. Reports include configuration and artifact hashe
 seeds, and independent validator results. Keep held-out tasks separate. A
 successful syntax check does not establish behavioral correctness. Workspace
 mode restricts native file paths, but project checkers execute project code and
-are not a system sandbox. The [November evaluation](docs/validation/2026-11-02-harness-evaluation.md)
+are not a system sandbox. The [November evaluation](https://github.com/SampleBias/SYN-Coder/blob/master/docs/validation/2026-11-02-harness-evaluation.md)
 records results for an earlier harness revision, before the current main branch's
 edge improvements.
 
-See the [September 9 build review](docs/build-review-2026-09-09.md) for completed
+See the [September 9 build review](https://github.com/SampleBias/SYN-Coder/blob/master/docs/build-review-2026-09-09.md) for completed
 fixes, release checks, and live validation results.
-The [follow-up checkpoint](docs/evaluation-fixes-2026-09-09.md) records the
+The [follow-up checkpoint](https://github.com/SampleBias/SYN-Coder/blob/master/docs/evaluation-fixes-2026-09-09.md) records the
 unfinished live-model investigation and the next experiment to run.
 
 ## License

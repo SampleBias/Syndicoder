@@ -52,14 +52,14 @@ pub struct PythonLspClient {
 
 impl PythonLspClient {
     pub fn from_env() -> Self {
-        let raw = env::var("NEMO_PYTHON_LSP").unwrap_or_else(|_| "auto".to_string());
+        let raw = env::var("SYN_CODER_PYTHON_LSP").unwrap_or_else(|_| "auto".to_string());
         let (mode, command_override) = match raw.trim() {
             "off" | "0" | "false" => (LspMode::Off, None),
             "auto" | "" => (LspMode::Auto, None),
             other => (LspMode::Command, Some(other.to_string())),
         };
 
-        let command_override = env::var("NEMO_PYTHON_LSP_COMMAND")
+        let command_override = env::var("SYN_CODER_PYTHON_LSP_COMMAND")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .or(command_override);
@@ -92,7 +92,7 @@ impl PythonLspClient {
         interrupt: Option<&AtomicBool>,
     ) -> Result<()> {
         if !self.enabled() {
-            bail!("Python LSP disabled (NEMO_PYTHON_LSP=off)");
+            bail!("Python LSP disabled (SYN_CODER_PYTHON_LSP=off)");
         }
 
         if self.root.as_ref().is_some_and(|root| root == workspace)
@@ -343,7 +343,7 @@ impl PythonLspClient {
 
         bail!(
             "no Python language server found on PATH (tried basedpyright-langserver, pyright-langserver); \
-             set NEMO_PYTHON_LSP_COMMAND or install basedpyright"
+             set SYN_CODER_PYTHON_LSP_COMMAND or install basedpyright"
         )
     }
 

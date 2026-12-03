@@ -35,6 +35,8 @@ fn files_with_interrupt(
         "-g",
         "!.env*",
         "-g",
+        "!.syn-coder",
+        "-g",
         "!.nemocode",
         "-g",
         "!target",
@@ -146,6 +148,7 @@ fn excluded(path: &Path) -> bool {
             || matches!(
                 name.as_ref(),
                 ".git"
+                    | ".syn-coder"
                     | ".nemocode"
                     | ".venv"
                     | ".uvenv"
@@ -445,6 +448,12 @@ mod tests {
         assert_eq!(result["matches"].as_array().unwrap().len(), 2);
         assert_eq!(result["matches"][0]["path"], "code.py");
         assert!(search(&dir.join(".env.private"), "needle", 10, None).is_err());
+        for name in [".syn-coder", ".nemocode"] {
+            let protected = dir.join(name);
+            fs::create_dir(&protected).unwrap();
+            fs::write(protected.join("private.py"), "needle_secret").unwrap();
+        }
+        assert_eq!(files(&dir, 10).unwrap(), vec![dir.join("code.py")]);
         assert!(search(&dir, "needle", 10, Some(&AtomicBool::new(true))).is_err());
         fs::remove_dir_all(dir).unwrap();
     }

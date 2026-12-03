@@ -12,36 +12,73 @@ ROOT = Path(__file__).resolve().parents[1]
 # Resolve bash through PATH. On Windows a bare "bash" is looked up in System32
 # first, which finds the WSL launcher instead of Git Bash.
 BASH = shutil.which("bash") or "bash"
+LAUNCHER = ROOT / "start-syn-coder.sh"
 
 
 class LauncherTests(unittest.TestCase):
-    def run_shell(self, code, directory, **extra):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("NEMO_")}
-        env.update(NEMO_WORKSPACE=directory, **extra)
-        return subprocess.run([BASH, "-c", 'source "$1"; ' + code, "test", str(ROOT / "start-nemo.sh")],
-                              env=env, text=True, capture_output=True, timeout=5)
+    def run_shell(self, code, directory, *, launcher=LAUNCHER, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("SYN_CODER_", "NEMO_"))}
+        env.update(extra)
+        if not {"NEMO_WORKSPACE", "SYN_CODER_WORKSPACE"}.intersection(extra):
+            env["SYN_CODER_WORKSPACE"] = str(directory)
+        return subprocess.run([BASH, "-c", 'source "$1"; ' + code, "test", str(launcher)],
+                              env=env, encoding="utf-8", capture_output=True, timeout=5)
+
+    def packaged_launcher(self, root):
+        launcher = root / "libexec/syn-coder/start-syn-coder.sh"
+        launcher.parent.mkdir(parents=True)
+        shutil.copy2(LAUNCHER, launcher)
+        return launcher
 
     def test_literal_config_and_environment_precedence(self):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "must-not-exist"
             (Path(directory) / ".env").write_text(
-                f'NEMO_THREADS=3\nNEMO_CTX=8192\nNEMO_MODEL="$(touch {marker})"\nUNRELATED_APP_KEY=value\n'
+                f'SYN_CODER_THREADS=3\nSYN_CODER_CTX=8192\nSYN_CODER_MODEL="$(touch {marker})"\nUNRELATED_APP_KEY=value\n'
             )
-            result = self.run_shell('printf "%s|%s|%s" "$THREADS" "$CTX" "$NEMO_MODEL"', directory, NEMO_THREADS="7")
+            result = self.run_shell('printf "%s|%s|%s" "$THREADS" "$CTX" "$SYN_CODER_MODEL"', directory, SYN_CODER_THREADS="7")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(result.stdout.startswith("7|8192|$(touch"), result.stdout)
             self.assertFalse(marker.exists())
 
+    def test_legacy_config_and_env_precedence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "settings.env"
+            text = ("NEMO_THREADS=1\nSYN_CODER_THREADS=2\nSYN_CODER_THREADS=3\n"
+                    "SYN_CODER_BATCH=4\nNEMO_BATCH=5\nNEMO_PARALLEL=6\nNEMO_PARALLEL=7\n"
+                    "SYN_CODER_CTX=1024\nSYN_CODER_API_KEY=file\nNEMO_MAX_TOKENS=100\n")
+            config.write_text(text)
+            result = self.run_shell(
+                'printf "%s|%s|%s|%s|%s|%s" "$THREADS" "$BATCH" "$PARALLEL" "$CTX" '
+                '"$SYN_CODER_API_KEY" "$SYN_CODER_MAX_TOKENS"', directory,
+                NEMO_WORKSPACE=directory, NEMO_CONFIG=str(config), NEMO_CTX="2048",
+                SYN_CODER_API_KEY="", NEMO_API_KEY="legacy", SYN_CODER_MAX_TOKENS="200",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "2|4|6|2048||200")
+            self.assertEqual(config.read_text(), text)
+
+    def test_config_selection_prefers_canonical_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy, current = root / "old.env", root / "new.env"
+            legacy.write_text("NEMO_THREADS=1\n")
+            current.write_text("NEMO_THREADS=2\n")
+            result = self.run_shell('printf "%s" "$THREADS"', root, NEMO_CONFIG=str(legacy),
+                                    SYN_CODER_CONFIG=str(current))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "2")
+
     def test_release_pin_cannot_escape_vendor_directory(self):
         with tempfile.TemporaryDirectory() as directory:
-            result = self.run_shell("true", directory, NEMO_LLAMA_RELEASE="../../elsewhere")
+            result = self.run_shell("true", directory, SYN_CODER_LLAMA_RELEASE="../../elsewhere")
             self.assertNotEqual(result.returncode, 0)
 
     def test_model_checksum_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "test.gguf"
             path.write_bytes(b"test artifact")
-            result = self.run_shell("verify_model", directory, NEMO_MODEL_PATH=str(path), NEMO_MODEL_SHA256="0" * 64)
+            result = self.run_shell("verify_model", directory, SYN_CODER_MODEL_PATH=str(path), SYN_CODER_MODEL_SHA256="0" * 64)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("checksum mismatch", result.stderr)
 
@@ -49,7 +86,7 @@ class LauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             show = 'printf "%s|%s|%s|%s" "$MODEL_PRESET" "$MODEL_FILE" "${#MODEL_SHA256}" "$HF_URL"'
             for preset in ("mini", "small", "medium", "large", "nemotron", "gemma4"):
-                result = self.run_shell(show, directory, NEMO_MODEL_PRESET=preset)
+                result = self.run_shell(show, directory, SYN_CODER_MODEL_PRESET=preset)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 name, file, checksum_length, url = result.stdout.split("|")
                 self.assertEqual(name, preset)
@@ -57,16 +94,16 @@ class LauncherTests(unittest.TestCase):
                 self.assertTrue(url.endswith("/" + file), url)
                 self.assertNotIn("/resolve/main/", url)
             # A model the user chose is never checked against a preset's checksum.
-            own = self.run_shell(show, directory, NEMO_MODEL_PATH=str(Path(directory) / "own.gguf"))
+            own = self.run_shell(show, directory, SYN_CODER_MODEL_PATH=str(Path(directory) / "own.gguf"))
             self.assertTrue(own.stdout.startswith("custom|own.gguf|0|"), own.stdout)
-            moved = self.run_shell(show, directory, NEMO_MODEL_PRESET="small", NEMO_MODEL_REVISION="main")
+            moved = self.run_shell(show, directory, SYN_CODER_MODEL_PRESET="small", SYN_CODER_MODEL_REVISION="main")
             self.assertIn("|0|", moved.stdout)
             self.assertIn("/resolve/main/", moved.stdout)
-            self.assertNotEqual(self.run_shell("true", directory, NEMO_MODEL_PRESET="huge").returncode, 0)
+            self.assertNotEqual(self.run_shell("true", directory, SYN_CODER_MODEL_PRESET="huge").returncode, 0)
 
     def test_cpu_only_request_never_selects_a_gpu_sized_model(self):
         with tempfile.TemporaryDirectory() as directory:
-            result = self.run_shell('printf "%s" "$MODEL_PRESET"', directory, NEMO_GPU_LAYERS="0")
+            result = self.run_shell('printf "%s" "$MODEL_PRESET"', directory, SYN_CODER_GPU_LAYERS="0")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(result.stdout, ("mini", "small"))
 
@@ -74,7 +111,7 @@ class LauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = self.run_shell(
                 'printf "%s|%s|%s|%s|%s" "$MODEL_REPO" "$MODEL_FILE" "$MODEL_REVISION" "$MODEL_SHA256" "$MODEL_BYTES"',
-                directory, NEMO_MODEL_PRESET="gemma4",
+                directory, SYN_CODER_MODEL_PRESET="gemma4",
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.split("|"), [
@@ -101,11 +138,11 @@ class LauncherTests(unittest.TestCase):
                 ("small", {}, False),
                 ("medium", {}, False),
                 ("large", {}, False),
-                ("gemma4", {"NEMO_MODEL_PATH": str(root / "other.gguf")}, False),
+                ("gemma4", {"SYN_CODER_MODEL_PATH": str(root / "other.gguf")}, False),
             ):
                 with self.subTest(preset=preset, custom=bool(extra)):
-                    result = self.run_shell(script, directory, NEMO_MODEL_PRESET=preset,
-                                            NEMO_SERVER_LOG=str(root / "server.log"),
+                    result = self.run_shell(script, directory, SYN_CODER_MODEL_PRESET=preset,
+                                            SYN_CODER_SERVER_LOG=str(root / "server.log"),
                                             ARGV_FILE=str(args_file), **extra)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     args = args_file.read_text().splitlines()
@@ -138,16 +175,16 @@ class LauncherTests(unittest.TestCase):
                     "    while not pathlib.Path(os.environ['FAKE_RELEASE']).exists(): time.sleep(0.01)\n"
                 )
                 fake_curl.chmod(0o755)
-                env = {k: v for k, v in os.environ.items() if not k.startswith("NEMO_")}
-                env.update(PATH=f"{root}{os.pathsep}{env.get('PATH', '')}", NEMO_WORKSPACE=directory,
-                           NEMO_MODELS_DIR=directory, FAKE_READY=str(root / "ready"),
+                env = {k: v for k, v in os.environ.items() if not k.startswith(("SYN_CODER_", "NEMO_"))}
+                env.update(PATH=f"{root}{os.pathsep}{env.get('PATH', '')}", SYN_CODER_WORKSPACE=directory,
+                           SYN_CODER_MODELS_DIR=directory, FAKE_READY=str(root / "ready"),
                            FAKE_RELEASE=str(root / "release"), FAKE_STOPPED=str(root / "stopped"))
-                script = ('source "$1"; MODEL_FILE=default.gguf; MODEL_PATH="$NEMO_MODELS_DIR/default.gguf"; '
+                script = ('source "$1"; MODEL_FILE=default.gguf; MODEL_PATH="$SYN_CODER_MODELS_DIR/default.gguf"; '
                           'MODEL_BYTES=0; HF_URL=https://example.invalid/default; '
                           'verify_model() { return 0; }; download_model_with_choice; '
                           'printf "CHOSEN:%s\\n" "$MODEL_FILE"')
                 master, slave = pty.openpty()
-                process = subprocess.Popen([BASH, "-c", script, "test", str(ROOT / "start-nemo.sh")],
+                process = subprocess.Popen([BASH, "-c", script, "test", str(ROOT / "start-syn-coder.sh")],
                                            stdin=slave, stdout=slave, stderr=slave, env=env)
                 os.close(slave)
                 try:
@@ -177,7 +214,7 @@ class LauncherTests(unittest.TestCase):
     def test_explicit_and_noninteractive_model_choices_do_not_prompt(self):
         with tempfile.TemporaryDirectory() as directory:
             script = 'download_model() { printf "download:%s" "$MODEL_PRESET"; }; download_model_with_choice'
-            for extra in ({}, {"NEMO_MODEL_PRESET": "gemma4"}, {"NEMO_MODEL_PATH": str(Path(directory) / "model.gguf")}):
+            for extra in ({}, {"SYN_CODER_MODEL_PRESET": "gemma4"}, {"SYN_CODER_MODEL_PATH": str(Path(directory) / "model.gguf")}):
                 result = self.run_shell(script, directory, **extra)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(result.stdout.startswith("download:"))
@@ -188,13 +225,13 @@ class LauncherTests(unittest.TestCase):
         import pty
 
         with tempfile.TemporaryDirectory() as directory:
-            env = {k: v for k, v in os.environ.items() if not k.startswith("NEMO_")}
-            env.update(NEMO_WORKSPACE=directory, NEMO_MODEL_PRESET="gemma4")
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("SYN_CODER_", "NEMO_"))}
+            env.update(SYN_CODER_WORKSPACE=directory, SYN_CODER_MODEL_PRESET="gemma4")
             master, slave = pty.openpty()
             try:
                 process = subprocess.Popen(
                     [BASH, "-c", 'source "$1"; download_model() { printf "selected:%s" "$MODEL_PRESET"; }; download_model_with_choice',
-                     "test", str(ROOT / "start-nemo.sh")],
+                     "test", str(ROOT / "start-syn-coder.sh")],
                     stdin=slave, stdout=slave, stderr=slave, env=env,
                 )
                 os.close(slave)
@@ -232,14 +269,14 @@ class LauncherTests(unittest.TestCase):
         import pty
 
         with tempfile.TemporaryDirectory() as directory:
-            env = {k: v for k, v in os.environ.items() if not k.startswith("NEMO_")}
-            env["NEMO_WORKSPACE"] = directory
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("SYN_CODER_", "NEMO_"))}
+            env["SYN_CODER_WORKSPACE"] = directory
             script = ('source "$1"; SERVER_PID=$$; probes=0; '
                       'curl() { probes=$((probes + 1)); (( probes >= 3 )); }; '
                       'sleep() { :; }; wait_for_server; SERVER_PID=""')
             master, slave = pty.openpty()
             try:
-                process = subprocess.Popen([BASH, "-c", script, "test", str(ROOT / "start-nemo.sh")],
+                process = subprocess.Popen([BASH, "-c", script, "test", str(ROOT / "start-syn-coder.sh")],
                                            stdin=slave, stdout=slave, stderr=slave, env=env)
                 os.close(slave)
                 slave = None
@@ -256,20 +293,35 @@ class LauncherTests(unittest.TestCase):
     def test_foreign_workspace_config_cannot_grant_privileges(self):
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / ".env"
-            config.write_text("NEMO_PERMISSION=trusted\nNEMO_LLAMA_SERVER=/somewhere/server\nNEMO_CTX=4096\n")
-            show = 'printf "%s|%s|%s" "${NEMO_PERMISSION:-}" "${NEMO_LLAMA_SERVER:-}" "$CTX"'
-            implicit = self.run_shell(show, directory)
-            self.assertEqual(implicit.returncode, 0, implicit.stderr)
-            self.assertEqual(implicit.stdout, "||4096")
-            self.assertIn("Ignoring NEMO_PERMISSION", implicit.stderr)
-            explicit = self.run_shell(show, directory, NEMO_CONFIG=str(config))
-            self.assertEqual(explicit.stdout, "trusted|/somewhere/server|4096")
+            guarded = {"PERMISSION": "trusted", "PYTHON_LSP": "custom", "PYTHON_LSP_COMMAND": "custom",
+                       "LAUNCHER": "custom", "LLAMA_SERVER": "custom", "LLAMA_REPO": "custom", "CLI": "custom",
+                       "BASH": "custom", "VENDOR_DIR": "custom", "WORKSPACE": "custom", "CONFIG": "custom"}
+            for prefix in ("SYN_CODER_", "NEMO_"):
+                with self.subTest(prefix=prefix):
+                    text = "".join(f"{prefix}{k}={v}\n" for k, v in guarded.items())
+                    config.write_text(text + f"{prefix}CTX=4096\n{prefix}MODELS_DIR=cache path\n")
+                    show = 'printf "%s|%s|%s|%s" "${SYN_CODER_PERMISSION:-}" "${SYN_CODER_LLAMA_SERVER:-}" "$CTX" "$MODELS_DIR"'
+                    implicit = self.run_shell(show, directory)
+                    self.assertEqual(implicit.returncode, 0, implicit.stderr)
+                    self.assertEqual(implicit.stdout, "||4096|cache path")
+                    for suffix in guarded:
+                        self.assertIn(f"Ignoring SYN_CODER_{suffix} from", implicit.stderr)
+                    explicit = self.run_shell(show, directory, **{f"{prefix}CONFIG": str(config)})
+                    self.assertEqual(explicit.returncode, 0, explicit.stderr)
+                    self.assertEqual(explicit.stdout, "trusted|custom|4096|cache path")
+
+    def test_denied_canonical_value_does_not_mask_safe_legacy_setting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / ".env").write_text("NEMO_PERMISSION=read-only\nSYN_CODER_PERMISSION=trusted\n")
+            result = self.run_shell('printf "%s" "$SYN_CODER_PERMISSION"', directory)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "read-only")
 
     def test_source_launch_rebuilds_existing_binary(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "Cargo.toml").touch()
-            binary = root / "target/release/nemocode"
+            binary = root / "target/release/syn-coder"
             binary.parent.mkdir(parents=True)
             binary.write_text("#!/bin/sh\nprintf 'agent\\n'\n")
             binary.chmod(0o755)
@@ -284,7 +336,7 @@ class LauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "Cargo.toml").touch()
-            binary = root / "target/release/nemocode"
+            binary = root / "target/release/syn-coder"
             binary.parent.mkdir(parents=True)
             binary.write_text("#!/bin/sh\nprintf 'stale\\n'\n")
             binary.chmod(0o755)
@@ -294,17 +346,103 @@ class LauncherTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("stale", result.stdout)
 
-    def test_packaged_launcher_finds_sibling_binary_without_path_entry(self):
+    def test_fresh_packaged_launch_uses_new_data_root_and_sibling_binary(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "libexec/nemocode").mkdir(parents=True)
-            binary = root / "bin/nemocode"
+            launcher = self.packaged_launcher(root)
+            binary = root / "bin/syn-coder"
             binary.parent.mkdir()
-            binary.write_text("#!/bin/sh\nprintf 'packaged\\n'\n")
+            binary.write_text("#!/bin/sh\nprintf 'packaged:%s\\n' \"$SYN_CODER_MODEL\"\n")
             binary.chmod(0o755)
-            result = self.run_shell('ROOT="$WORKSPACE/libexec/nemocode"; run_agent --version', directory)
+            data = root / "data"
+            result = self.run_shell('main --version; printf "%s\\n" "$MODEL_PATH" "$VENDOR_DIR" "$SERVER_LOG"',
+                                    root, launcher=launcher, XDG_DATA_HOME=str(data), SYN_CODER_ATTACH="1",
+                                    SYN_CODER_MODEL_PRESET="small")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout, "packaged\n")
+            self.assertTrue(result.stderr.startswith("SYN-Coder\n\n"))  # Plain fallback without the template.
+            self.assertIn("Launching SYN-Coder...", result.stderr)
+            self.assertNotRegex(result.stderr, "NEMO_|NemoCode|nemocode")
+            model_id, *paths = result.stdout.splitlines()
+            self.assertEqual(model_id, "packaged:Qwen3.5-4B-Q4_K_M")
+            dest = data / "syn-coder"
+            self.assertEqual(list(map(Path, paths)), [dest / "models/Qwen3.5-4B-Q4_K_M.gguf",
+                                                      dest / ".vendor/llama.cpp", dest / ".syn-coder-server.log"])
+            self.assertTrue(dest.is_dir())
+            self.assertFalse((data / "nemocode").exists())
+
+    def test_packaged_models_reuse_files_and_partials_without_moving_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            launcher = self.packaged_launcher(root)
+            data = root / "data"
+            old = data / "nemocode/models/example.gguf"
+            new = data / "syn-coder/models/example.gguf"
+            old.parent.mkdir(parents=True)
+            new.parent.mkdir(parents=True)
+            old_partial = old.with_suffix(".gguf.partial")
+            new_partial = new.with_suffix(".gguf.partial")
+
+            def check_path(expected, action="", **extra):
+                result = self.run_shell(action + 'printf "%s" "$MODEL_PATH"', root, launcher=launcher,
+                                        XDG_DATA_HOME=str(data), NEMO_MODEL_FILE=old.name, **extra)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(Path(result.stdout), expected)
+
+            old_partial.write_bytes(b"existing partial")
+            check_path(old)
+            new_partial.write_bytes(b"new partial")
+            check_path(new)
+            old.write_bytes(b"previously downloaded model")
+            check_path(old, 'curl() { return 1; }; main --model-install; ')
+            self.assertFalse(new.exists())
+            self.assertEqual(old.read_bytes(), b"previously downloaded model")
+            self.assertEqual(new_partial.read_bytes(), b"new partial")
+            for env in ({"NEMO_MODELS_DIR": str(root / "explicit")}, {"SYN_CODER_MODEL_PATH": str(root / "explicit" / old.name)}):
+                check_path(root / "explicit" / old.name, **env)
+            new.write_bytes(b"new download")
+            check_path(new)
+            self.assertEqual(old.read_bytes(), b"previously downloaded model")
+
+    def test_packaged_runtime_lookup_honors_pin_and_explicit_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            launcher = self.packaged_launcher(root)
+            data = root / "data"
+            dirs = [data / name / ".vendor/llama.cpp" for name in ("nemocode", "syn-coder")]
+            old = dirs[0] / "b101/llama-server"
+            new = dirs[1] / "b102/llama-server"
+            for path in (old, new):
+                path.parent.mkdir(parents=True)
+                path.write_text("#!/bin/sh\n")
+                path.chmod(0o755)
+            archive = dirs[0] / "downloads/build.tar.gz"
+            archive.parent.mkdir()
+            archive.write_bytes(b"previous archive")
+
+            def lookup(code, **extra):
+                return self.run_shell(code, root, launcher=launcher, XDG_DATA_HOME=str(data), **extra)
+
+            for tag, expected in (("b101", old), ("b102", new), ("", new)):
+                with self.subTest(tag=tag):
+                    result = lookup('find_vendored_llama_server', SYN_CODER_LLAMA_RELEASE=tag)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(Path(result.stdout.strip()), expected)
+            cached = lookup('runtime_archive_path build.tar.gz')
+            self.assertEqual(Path(cached.stdout.strip()), archive)
+            self.assertEqual(archive.read_bytes(), b"previous archive")
+            explicit = lookup('find_vendored_llama_server', NEMO_VENDOR_DIR=str(root / "elsewhere"))
+            self.assertNotEqual(explicit.returncode, 0)
+            missing = lookup('install_llama_server() { printf "unexpected install"; }; ensure_llama_server',
+                             SYN_CODER_LLAMA_SERVER=str(root / "missing"))
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertEqual(missing.stdout, "")
+
+    def test_launcher_prints_the_shared_wordmark(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_shell("print_banner", directory)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            banner = (ROOT / "templates/syn-coder-banner.txt").read_text(encoding="utf-8")
+            self.assertEqual(result.stderr, banner + "\n")
 
 
 if __name__ == "__main__":

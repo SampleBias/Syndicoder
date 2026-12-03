@@ -303,7 +303,25 @@ pub struct Session {
     _lock: fs::File,
 }
 impl Session {
-    pub fn open(directory: PathBuf) -> Result<Self> {
+    pub fn for_run(directory: PathBuf, resume: bool) -> Result<Self> {
+        let checkpoint = directory.join("checkpoint.json");
+        let reject_collision = || -> Result<()> {
+            if !resume && checkpoint.try_exists()? {
+                bail!("session already exists; use --resume to continue it");
+            }
+            Ok(())
+        };
+        if resume && !checkpoint.is_file() {
+            bail!("no saved checkpoint in {}", directory.display());
+        }
+        // Leave existing sessions untouched; check again after locking to cover a concurrent creator.
+        reject_collision()?;
+        let session = Self::open(directory)?;
+        reject_collision()?;
+        Ok(session)
+    }
+
+    fn open(directory: PathBuf) -> Result<Self> {
         fs::create_dir_all(&directory)?;
         // Tools can change cwd. Keep the journal and lock tied to one directory.
         let directory = crate::platform::canonical(&directory)?;
@@ -530,13 +548,13 @@ impl Session {
 }
 
 pub fn default_directory() -> PathBuf {
-    let root = std::env::var_os("NEMO_STATE_DIR")
+    let root = std::env::var_os("SYN_CODER_STATE_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("XDG_STATE_HOME").map(|p| PathBuf::from(p).join("nemocode")))
+        .or_else(|| std::env::var_os("XDG_STATE_HOME").map(|p| PathBuf::from(p).join("syn-coder")))
         .unwrap_or_else(|| {
             crate::home_dir()
                 .unwrap_or_else(std::env::temp_dir)
-                .join(".local/state/nemocode")
+                .join(".local/state/syn-coder")
         });
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

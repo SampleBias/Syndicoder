@@ -33,9 +33,9 @@ pub fn home_dir() -> Option<PathBuf> {
 }
 
 /// A shell that understands `bash -c`. On Windows a bare `bash` can resolve to
-/// the WSL launcher, so Git for Windows is preferred. `NEMO_BASH` overrides.
+/// the WSL launcher, so Git for Windows is preferred. `SYN_CODER_BASH` overrides.
 pub fn bash() -> Command {
-    if let Some(path) = env::var_os("NEMO_BASH").filter(|path| !path.is_empty()) {
+    if let Some(path) = env::var_os("SYN_CODER_BASH").filter(|path| !path.is_empty()) {
         return Command::new(path);
     }
     #[cfg(windows)]
@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn finds_tools_on_path_and_in_virtualenvs() {
-        assert!(!command_on_path("nemocode-no-such-tool"));
+        assert!(!command_on_path("syn-coder-no-such-tool"));
         let directory = crate::storage::test_dir("venv-tool");
         assert_eq!(venv_tool(&directory, "python"), None);
         let scripts = directory.join(".venv").join("Scripts");
