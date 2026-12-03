@@ -21,7 +21,7 @@ class LauncherTests(unittest.TestCase):
         env.update(extra)
         if not {"NEMO_WORKSPACE", "SYN_CODER_WORKSPACE"}.intersection(extra):
             env["SYN_CODER_WORKSPACE"] = str(directory)
-        return subprocess.run([BASH, "-c", 'source "$1"; ' + code, "test", str(launcher)],
+        return subprocess.run([BASH, "-c", 'source "$1"; ' + code, "test", launcher.as_posix()],
                               env=env, encoding="utf-8", capture_output=True, timeout=5)
 
     def packaged_launcher(self, root):
@@ -352,7 +352,7 @@ class LauncherTests(unittest.TestCase):
             launcher = self.packaged_launcher(root)
             binary = root / "bin/syn-coder"
             binary.parent.mkdir()
-            binary.write_text("#!/bin/sh\nprintf 'packaged:%s\\n' \"$SYN_CODER_MODEL\"\n")
+            binary.write_bytes(b"#!/bin/sh\nprintf 'packaged:%s\\n' \"$SYN_CODER_MODEL\"\n")
             binary.chmod(0o755)
             data = root / "data"
             result = self.run_shell('main --version; printf "%s\\n" "$MODEL_PATH" "$VENDOR_DIR" "$SERVER_LOG"',

@@ -4710,8 +4710,8 @@ print("hi")
 
     #[test]
     fn workspace_paths_reserve_both_session_names() {
-        let workspace = storage::test_dir("reserved-paths");
-        assert!(validate_workspace_path("visible.py", &workspace).is_ok());
+        let workspace = platform::canonical(&storage::test_dir("reserved-paths")).unwrap();
+        validate_workspace_path("visible.py", &workspace).unwrap();
         for reserved in [".syn-coder", ".nemocode"] {
             fs::create_dir(workspace.join(reserved)).unwrap();
             assert!(validate_workspace_path(&format!("{reserved}/file"), &workspace).is_err());

@@ -556,7 +556,7 @@ fn new_sessions_use_syn_coder_and_legacy_sessions_resume_in_place() {
     let fresh = std::path::PathBuf::from(response(&first)["session"].as_str().unwrap());
     assert_eq!(fresh.parent().unwrap(), state.join("syn-coder/sessions"));
     let original_checkpoint = fs::read(fresh.join("checkpoint.json")).unwrap();
-    let legacy = state.join("nemocode/sessions/old session");
+    let legacy = state.join("nemocode").join("sessions").join("old session");
     fs::create_dir_all(&legacy).unwrap();
     let mut fixture: Value = serde_json::from_slice(&original_checkpoint).unwrap();
     fixture["history"][0]["content"] =
