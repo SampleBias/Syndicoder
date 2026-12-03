@@ -149,8 +149,12 @@ class LauncherTests(unittest.TestCase):
                     self.assertEqual("--chat-template-file" in args, expected)
                     if expected:
                         index = args.index("--chat-template-file")
-                        self.assertEqual(Path(args[index + 1]), ROOT / "templates/gemma4.jinja")
-                        self.assertTrue(Path(args[index + 1]).is_file())
+                        # The shell stub records Git Bash paths before native Windows conversion.
+                        actual = args[index + 1]
+                        template = (ROOT / "templates/gemma4.jinja").as_posix()
+                        same_file = subprocess.run([BASH, "-c", '[[ -f "$1" && "$1" -ef "$2" ]]',
+                                                    "test", actual, template], timeout=5)
+                        self.assertEqual(same_file.returncode, 0, f"{actual} is not {template}")
 
     @unittest.skipIf(os.name == "nt", "PTY-based launcher interaction test")
     def test_interactive_model_choice_stops_or_continues_download(self):
