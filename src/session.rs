@@ -162,9 +162,9 @@ impl Task {
         }
         self.next_action = if !self.failed_mutations.is_empty() {
             self.phase = "recover".into();
-            "File changes listed in failed_mutations have NOT succeeded. Correct those writes; successful diagnostics do not resolve a failed write.".into()
+            "File changes listed in failed_mutations have NOT succeeded. Correct those writes before claiming success.".into()
         } else if self.phase == "verify" && self.verification.is_empty() {
-            "Run relevant checks; no verification result is recorded for the latest mutations."
+            "Inspect the files you changed if you still need them. Do not claim a check you did not run."
                 .into()
         } else {
             "Use the recorded evidence to choose the next step; do not claim unrun checks passed."

@@ -1,5 +1,5 @@
 //! The few places where Windows and Unix differ: canonical paths, the home
-//! directory, locating bash, and finding tools on PATH.
+//! directory, and locating bash.
 use std::{
     env, io,
     path::{Path, PathBuf},
@@ -56,54 +56,6 @@ pub fn bash() -> Command {
     Command::new("bash")
 }
 
-/// Locate an executable on PATH without spawning a shell.
-pub fn find_on_path(name: &str) -> Option<PathBuf> {
-    let extensions: &[&str] = if cfg!(windows) {
-        &["", ".exe", ".cmd", ".bat"]
-    } else {
-        &[""]
-    };
-    env::split_paths(&env::var_os("PATH")?).find_map(|directory| {
-        extensions
-            .iter()
-            .map(|extension| directory.join(format!("{name}{extension}")))
-            .find(|candidate| is_executable(candidate))
-    })
-}
-
-pub fn command_on_path(name: &str) -> bool {
-    find_on_path(name).is_some()
-}
-
-fn is_executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        path.metadata()
-            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-/// A tool inside a virtualenv: `bin/<tool>` on Unix, `Scripts/<tool>.exe` on Windows.
-pub fn venv_tool(workspace: &Path, tool: &str) -> Option<PathBuf> {
-    [".venv", "venv", ".uvenv"]
-        .into_iter()
-        .flat_map(|venv| {
-            [
-                workspace.join(venv).join("bin").join(tool),
-                workspace
-                    .join(venv)
-                    .join("Scripts")
-                    .join(format!("{tool}.exe")),
-            ]
-        })
-        .find(|candidate| candidate.is_file())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,21 +66,6 @@ mod tests {
         let resolved = canonical(&directory).unwrap();
         assert!(!resolved.to_string_lossy().starts_with(r"\\?\"));
         assert!(resolved.join("new.py").starts_with(&resolved));
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn finds_tools_on_path_and_in_virtualenvs() {
-        assert!(!command_on_path("syn-coder-no-such-tool"));
-        let directory = crate::storage::test_dir("venv-tool");
-        assert_eq!(venv_tool(&directory, "python"), None);
-        let scripts = directory.join(".venv").join("Scripts");
-        std::fs::create_dir_all(&scripts).unwrap();
-        std::fs::write(scripts.join("python.exe"), "").unwrap();
-        assert_eq!(
-            venv_tool(&directory, "python"),
-            Some(scripts.join("python.exe"))
-        );
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

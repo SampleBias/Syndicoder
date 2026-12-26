@@ -2,7 +2,7 @@
 name = "syn-coder"
 version = "0.1.0"
 edition = "2024"
-description = "Python-first local coding agent for small open models served by llama.cpp"
+description = "Local agent for code and general computer work, for small open models served by llama.cpp"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/SampleBias/Syndicoder"

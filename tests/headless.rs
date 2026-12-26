@@ -370,10 +370,14 @@ fn prompt_history_is_append_only_between_tool_turns() {
 }
 
 #[test]
-fn batched_ranges_and_atomic_replacements_pass_real_unittest() {
+fn batched_ranges_and_atomic_replacements_finish_unverified() {
     let root = temp();
     fs::write(root.join("code.py"), "x = 1\ny = 1\n").unwrap();
-    fs::write(root.join("test_code.py"),"import unittest,code\nclass TestCode(unittest.TestCase):\n def test_values(self):\n  self.assertEqual((code.x,code.y),(2,3))\n").unwrap();
+    fs::write(
+        root.join("test_code.py"),
+        "import unittest,code\nclass TestCode(unittest.TestCase):\n def test_values(self):\n  self.assertEqual((code.x,code.y),(2,3))\n",
+    )
+    .unwrap();
     let mock = Mock::new(vec![
         tool(
             "read_multiple_files",
@@ -383,8 +387,7 @@ fn batched_ranges_and_atomic_replacements_pass_real_unittest() {
             "edit_file",
             json!({"file_path":"code.py","edits":[{"original_snippet":"x = 1","new_snippet":"x = 2"},{"original_snippet":"y = 1","new_snippet":"y = 3"}]}),
         ),
-        tool("run_unittest", json!({})),
-        json!({"content":"Updated and tested."}),
+        json!({"content":"Updated the values."}),
     ]);
     let output = run(&mock, &root, "workspace");
     assert!(
@@ -396,8 +399,9 @@ fn batched_ranges_and_atomic_replacements_pass_real_unittest() {
         fs::read_to_string(root.join("code.py")).unwrap(),
         "x = 2\ny = 3\n"
     );
-    assert_eq!(response(&output)["verification_status"], "passed");
-    assert_eq!(response(&output)["task_outcome"], "completed");
+    let body = response(&output);
+    assert_eq!(body["verification_status"], "unverified");
+    assert_eq!(body["task_outcome"], "completed_unverified");
     let requests = mock.finish();
     let result = requests[1]["messages"].as_array().unwrap().last().unwrap()["content"]
         .as_str()
@@ -430,7 +434,7 @@ fn invalid_batched_edit_writes_nothing() {
 }
 
 #[test]
-fn empty_unittest_suite_is_not_successful_verification() {
+fn removed_checker_does_not_count_as_verification() {
     let root = temp();
     fs::write(root.join("code.py"), "x = 1\n").unwrap();
     let mock = Mock::new(vec![
@@ -438,11 +442,25 @@ fn empty_unittest_suite_is_not_successful_verification() {
         json!({"content":"All good."}),
     ]);
     let output = run(&mock, &root, "workspace");
-    assert!(!output.status.success());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let body = response(&output);
+    assert_eq!(body["verification_status"], "unverified");
+    assert_ne!(body["verification_status"], "passed");
+    let requests = mock.finish();
+    let tool_text = requests[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .and_then(|message| message["content"].as_str())
+        .unwrap_or("");
+    assert!(tool_text.contains("unknown tool"), "{tool_text}");
     let journal = fs::read_to_string(root.join("session/events.jsonl")).unwrap();
-    assert!(journal.contains("no_tests_collected"));
-    assert_eq!(response(&output)["verification_status"], "incomplete");
-    mock.finish();
+    assert!(!journal.contains("no_tests_collected"));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -631,29 +649,38 @@ fn new_sessions_use_syn_coder_and_legacy_sessions_resume_in_place() {
 }
 
 #[test]
-fn failed_syntax_check_cannot_be_reported_as_success() {
+fn offered_tools_cover_files_and_trusted_bash_only() {
     let root = temp();
-    let mock = Mock::new(vec![
-        tool(
-            "create_file",
-            json!({"file_path":"broken.py","content":"def broken(:\n"}),
-        ),
-        tool("python_diagnostics", json!({"paths":["broken.py"]})),
-        json!({"content":"Done; all checks passed."}),
-    ]);
-    let output = run(&mock, &root, "workspace");
-    assert!(!output.status.success());
-    let body = response(&output);
-    assert_eq!(body["ok"], false);
-    assert_eq!(body["verification_status"], "failed");
-    assert_eq!(body["task"]["checks"][0]["status"], "failed");
+    let mock = Mock::new(vec![json!({"content":"Ready."})]);
+    let output = run(&mock, &root, "trusted");
     assert!(
-        !body["answer"]
-            .as_str()
-            .unwrap()
-            .contains("all checks passed")
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(mock.finish().len(), 5);
+    let requests = mock.finish();
+    let names: Vec<_> = requests[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
+    for removed in [
+        "python_diagnostics",
+        "run_pytest",
+        "run_unittest",
+        "run_python",
+        "ruff_check",
+    ] {
+        assert!(
+            !names.contains(&removed),
+            "{removed} is still offered: {names:?}"
+        );
+    }
+    assert!(names.contains(&"execute_bash_command"));
+    assert!(names.contains(&"read_file"));
+    assert!(names.contains(&"list_directory"));
+    assert!(names.contains(&"search_code"));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -1248,11 +1275,11 @@ fn executes_native_tools_and_preserves_tool_results_in_next_request() {
 }
 
 #[test]
-fn workspace_permission_rejects_pytest_target_outside_workspace() {
+fn workspace_permission_rejects_path_outside_workspace() {
     let root = temp();
     let mock = Mock::new(vec![
-        json!({"tool_calls":[{"index":0,"id":"test","type":"function","function":{"name":"run_pytest","arguments":"{\"target\":\"../elsewhere/test_x.py::test_a\"}"}}]}),
-        json!({"content":"The target was rejected."}),
+        json!({"tool_calls":[{"index":0,"id":"test","type":"function","function":{"name":"create_file","arguments":"{\"file_path\":\"../elsewhere/nope.txt\",\"content\":\"no\"}"}}]}),
+        json!({"content":"The path was rejected."}),
     ]);
     run(&mock, &root, "workspace");
     assert!(

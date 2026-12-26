@@ -21,12 +21,12 @@ No model training or external publication is performed by these changes.
 ## Shipped
 
 - Shared subprocess execution with concurrent bounded capture, timeouts, and cancellation (`src/process.rs`). Unix only.
-- Versioned Python diagnostics and consistent project Python selection (`src/lsp`, `src/python_tools.rs`).
+- File tools plus one bash tool (`execute_bash_command`). The Python diagnostics client is not part of the agent.
 - Validated tool arguments, workspace-scoped paths, atomic writes, and stale-edit SHA-256 checks (`src/storage.rs`).
 - Bounded file-read cache, lexical retrieval (`search_code`, `file_outline`, `index_directory`), task state, and durable session journals (`src/retrieval.rs`, `src/session.rs`).
 - Cancellation-aware streaming, per-task token/time budgets, sampling (`SYN_CODER_TEMPERATURE`, `SYN_CODER_TOP_P`, `SYN_CODER_SEED`), and token accounting.
 - Portable CLI: `chat`, headless `run`, `doctor`, `status`, `config`, `bench`, `runtime`, `model` (`src/runtime.rs`).
-- Permission modes: `read-only`, `workspace` (file tools + project checkers), `trusted` (bash and `run_python`).
+- Permission modes: `read-only`, `workspace` (file tools inside the workspace), `trusted` (`execute_bash_command`).
 - Relocatable packaging (`scripts/package.sh`), hardware profiles (`profiles/`), CI checks (`.github/workflows/check.yml`), and a small public eval suite (`evals/`).
 - Source launches check the release build for freshness; packaged launchers resolve their own bundled CLI. Sessions retain an absolute journal directory across navigation, and retrieval rejects symlinks outside its root or into protected files.
 

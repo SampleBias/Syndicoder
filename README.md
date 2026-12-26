@@ -1,13 +1,13 @@
 # Syndicoder
 
-Python-first local coding agent.
+Local agent for code and general computer work.
 
-Syndicoder is a Rust CLI harness optimized for Python development: streaming chat,
-pytest/ruff helpers, diagnostics via basedpyright/pyright (with local fallbacks),
-bash/filesystem navigation, and Tab path autocomplete. Other languages still work
-through file tools and bash. The launcher picks an open-weight model sized for
-the machine it runs on. Startup offers the six Cognitive Core GGUFs and
-recommends CogniCore Qwen3.5 4B when the machine can hold it. See [Model](#model).
+Syndicoder is a small Rust CLI harness for writing code and everyday tasks on
+this machine. It reads and changes files with tool calls, keeps a short chat
+memory, and uses bash only when those file tools cannot do the job. The launcher
+picks an open-weight model sized for the machine it runs on. Startup offers the
+six Cognitive Core GGUFs and recommends CogniCore Qwen3.5 4B when the machine
+can hold it. See [Model](#model).
 
 ```
 ▗▄▄▖▗▖  ▗▖▗▖  ▗▖▗▄▄▄ ▗▄▄▄▖ ▗▄▄▖ ▗▄▖ ▗▄▄▄ ▗▄▄▄▖▗▄▄▖
@@ -19,13 +19,13 @@ recommends CogniCore Qwen3.5 4B when the machine can hold it. See [Model](#model
 ## What it does
 
 - Local-only inference through an OpenAI-compatible `llama-server`
-- Python-first system prompt and `PYTHON PROJECT` context when a Python tree is detected
-- First-class tools: `python_diagnostics`, `run_pytest`, `run_unittest`, `run_python`, `ruff_check`
+- Short system prompt for code and general use, with one tool call per turn
+- File tools: `read_file`, `list_directory`, `search_code`, `edit_file`, `create_file`
 - Lexical retrieval: `search_code`, `file_outline`, `index_directory`, ranged `read_file`
-- Diagnostics-only LSP via `basedpyright-langserver` / `pyright-langserver` when installed
-  (falls back to `ruff check` or Python AST syntax checks; no network needed once installed)
+- `execute_bash_command` only in trusted mode, when file tools cannot do the job
+- A short rolling memory note when older turns are dropped from the prompt
 - Loading and thinking indicators with elapsed time while you wait
-- Multi-step tool loop for files, directories, and bash (other languages via bash/files)
+- Multi-step tool loop for files, directories, and necessary bash
 - Workspace permission modes: `read-only`, `workspace`, `trusted`
 - Headless `syn-coder run`, durable sessions, and management commands (`doctor`, `status`, `bench`)
 - Vybrid-style filesystem navigation (`/cd`, `/pwd`, `!`, `!cd`, `!command`)
@@ -42,8 +42,6 @@ No cloud API keys and no hosted providers. Everything runs on your machine.
 - `sha256sum` or `shasum` to verify downloads
 - 1.1 to 5.3 GB of disk for the selected Cognitive Core model, plus RAM/VRAM
   for inference
-- Optional for best Python diagnostics: `basedpyright` or `pyright` on `PATH`
-- Optional: `pytest`, `ruff`
 
 `llama-server` is installed automatically on first launch from the official
 [llama.cpp](https://github.com/ggml-org/llama.cpp) GitHub releases into
@@ -104,8 +102,6 @@ cd Syndicoder
   brand, choose `SYN_CODER_MODEL_PRESET` yourself if the automatic choice does not fit.
 - Shell commands run through Git's bash, not `cmd` or PowerShell. If bash is
   installed somewhere unusual, point `SYN_CODER_BASH` at `bash.exe`.
-- Python tools look for a virtualenv's `Scripts\python.exe`, then `python`,
-  `py`, and finally `python3`.
 - Session directories do not have the Unix `0700` access restrictions on
   Windows. Limit access to them using Windows permissions if needed.
 
@@ -151,14 +147,15 @@ At the REPL, navigate to your project and ask for a change. These are example
 inputs; `You […]>` shows the name of the current directory:
 
 ```text
-You [Syndicoder]> /cd ~/my_flask_app
-You [my_flask_app]> Add a /health endpoint and a pytest for it
-You [my_flask_app]> /add app/
-You [my_flask_app]> Refactor the routes module and keep tests green
-You [my_flask_app]> exit
+You [Syndicoder]> /cd ~/notes
+You [notes]> Read TODO.txt and add the item I just described
+You [notes]> /add src/
+You [notes]> Find the function that writes the log and shorten its message
+You [notes]> exit
 ```
 
-Other languages still work via file tools and bash when you ask; Python gets first-class tools and prompts.
+Ask for code or for ordinary work on the files in front of you. The agent
+calls tools to read what is on disk before it edits.
 
 ### Commands
 
@@ -198,11 +195,11 @@ command is executing. Long-running bash commands are killed when interrupted.
 Example:
 
 ```text
-You [Syndicoder]> Build a small Flask app in test_app/
+You [Syndicoder]> Write a short note in test_app/README.md
 ^I
 ── Interrupted ──
 Enter guidance for the agent. Empty line = continue without notes.
-Guide [Syndicoder]> Use plain HTML templates, no Jinja macros
+Guide [Syndicoder]> Keep it to three lines
 Guidance recorded — resuming.
 ```
 
@@ -218,62 +215,34 @@ Press `Tab` to complete paths:
 ### Filesystem navigation
 
 Relative file-tool paths resolve against the live working directory. A
-`SESSION LOCATION` block (cwd + project root) is injected on user turns. When the
-workspace looks like a Python project (`pyproject.toml`, `requirements.txt`,
-top-level `.py` files, etc.), a short `PYTHON PROJECT` block is added too.
+`SESSION LOCATION` block (cwd + project root) is injected on user turns.
 Model navigation changes cwd, not the authorized workspace root. Both survive
 session resume. User-directed `/cd` explicitly selects a new workspace root.
 
-The model can navigate and retrieve via tools:
-
-- `list_directory` / `index_directory`
-- `search_code` / `file_outline`
-- `change_directory`
-- `execute_bash_command` (requires `--permission trusted`)
-
-Plus file tools:
+The model reads the machine with tools, one call at a time:
 
 - `read_file` / `read_multiple_files` (numbered lines + SHA-256 revision; batched per-file ranges)
-- `read_tool_output` (retrieve saved evidence omitted from the prompt)
+- `list_directory` / `index_directory`
+- `search_code` / `file_outline`
+- `read_tool_output` (page a tool result that was shortened in the prompt)
 - `create_file` / `create_multiple_files` (does not overwrite existing files)
 - `edit_file` (one or several non-overlapping unique replacements, committed atomically against one revision)
+- `change_directory`
+- `execute_bash_command` (trusted permission only; use when the file tools cannot do the job)
 
 Permission modes (`SYN_CODER_PERMISSION` / `--permission`):
 
-| Mode | Native file tools | Project checkers (`pytest`, `unittest`, `ruff`, diagnostics) | `execute_bash_command` / `run_python` |
-| --- | --- | --- | --- |
-| `read-only` | reads, search, outline, index | no | no |
-| `workspace` | workspace-scoped reads and writes | yes | no |
-| `trusted` (default) | any path | yes | yes |
+| Mode | File tools | `execute_bash_command` |
+| --- | --- | --- |
+| `read-only` | reads, search, outline, index | no |
+| `workspace` | workspace-scoped reads and writes | no |
+| `trusted` (default) | any path | yes |
 
-In trusted mode, the agent can run shell commands and Python with your user
-account's permissions, including outside the workspace. To restrict native file
-operations and disable agent shell commands for a launch, use
-`SYN_CODER_PERMISSION=workspace ./start-syn-coder.sh`; use `read-only` to restrict it
-further. Project checkers in workspace mode still execute project code.
-
-### Python tooling
-
-Prefer these over free-form bash for Python work:
-
-| Tool | Effect |
-| --- | --- |
-| `python_diagnostics` | LSP diagnostics when available; else `ruff` / Python AST syntax checks |
-| `run_pytest` | Run pytest (optional target / extra args) |
-| `run_unittest` | Discover standard-library unittest tests (optional `start_directory`, `pattern`); empty/all-skipped suites do not pass |
-| `run_python` | Run a script, `-m` module, or `-c` snippet (uses `.venv` Python when present; requires trusted permission) |
-| `ruff_check` | Run `ruff check` when ruff is installed |
-
-Install a language server locally if you want LSP diagnostics (example):
-
-```bash
-pip install basedpyright
-# provides basedpyright-langserver
-```
-
-Set `SYN_CODER_PYTHON_LSP=off` to skip LSP entirely, or override the command with
-`SYN_CODER_PYTHON_LSP_COMMAND`. The LSP protocol itself is local-only; internet is only
-needed to install the server or fetch Python packages.
+In trusted mode, bash runs with your user account's permissions, including
+outside the workspace. To keep the agent on file tools inside the workspace, use
+`SYN_CODER_PERMISSION=workspace ./start-syn-coder.sh`. Use `read-only` when it
+should not write. Neither mode is a system sandbox. The `!` prompt is you
+running bash, not the model.
 
 ## Performance
 
@@ -286,14 +255,15 @@ These are not a guarantee of faster or more accurate coding; see the
 | Default `max_tokens` 4096 | Smaller completion budget for faster tool turns |
 | Sticky history budget | Keeps a stable prompt prefix; default ~12k tokens (`SYN_CODER_CONTEXT_BUDGET`) |
 | Measured context compaction | Uses the server's rendered token count before trimming older history; preserves the latest tool result |
+| Rolling memory | When older turns are dropped, one note of at most 400 characters records the user line and tool names. There is no extra model call |
 | Experimental non-thinking coding turns | Disables the model template's thinking prefix and stops at one complete XML tool call; live coding reliability remains under investigation |
-| Tool-result compaction | Context-scaled aggregate JSON limit; preserve complete source lines and retrieve omitted evidence from session artifacts |
+| Tool-result compaction | Prompt copy of a tool result stays at or under 1,600 bytes, and smaller when the context budget is already tight; complete source lines are kept and the full result stays in the session |
 | Loading and thinking indicators | Show elapsed time and the last response's speed in Tp/s when available (`~` means approximate) |
 | Tool-call stream feedback | Single-line args spinner (name × count · size) while tool JSON streams |
 | Tool-call stream guards | Rejects incomplete/runaway calls; bounded protocol recovery and accounting for interrupted generation |
 | SSE idle timeout | Aborts if no SSE chunk for 5 minutes (`SYN_CODER_SSE_IDLE_TIMEOUT_SECS`; `0` = forever) |
 | Bash / parallel progress | Elapsed spinner for bash; spinner + done line for parallel reads |
-| SESSION LOCATION + PYTHON PROJECT | Injects cwd/root (and Python markers when detected) on user turns |
+| SESSION LOCATION | Injects cwd and project root on user turns |
 | Parallel read-only tools | Runs multiple reads/lists in one round concurrently |
 | No-progress guard | Normalizes paths and outcomes across all tools; prompts recovery after 3 repeats and bounds stalled retries |
 | Immutable tool history | Appends state updates once, preserving prior message bytes until deliberate compaction |
@@ -323,17 +293,17 @@ Copy `.env.example` to `.env` if you want persistent overrides.
 | `SYN_CODER_THINKING` | `off` | Set `on` to opt into template thinking; reasoning text never executes tools |
 | `SYN_CODER_CONTEXT_BUDGET` | `SYN_CODER_CTX - SYN_CODER_MAX_TOKENS - 512` | Max prompt tokens (messages + tool schemas); auto-compacts/retries on overflow |
 | `SYN_CODER_SSE_IDLE_TIMEOUT_SECS` | `300` (5 min) | Abort if the SSE stream stalls; `0` waits forever |
-| `SYN_CODER_PYTHON_LSP` | `auto` | `auto` / `off` / path-or-command for the Python language server |
-| `SYN_CODER_PYTHON_LSP_COMMAND` | unset | Optional full command (for example `basedpyright-langserver --stdio`) |
 | `SYN_CODER_WORKSPACE` | current directory | Workspace root; also `--workspace PATH` |
 | `SYN_CODER_SESSION_DIR` | `~/.local/state/syn-coder/sessions/<id>` | Durable journal + checkpoint directory |
 | `SYN_CODER_CONFIG` | `$SYN_CODER_WORKSPACE/.env` | Literal `SYN_CODER_*` key=value file (not shell) |
 | `SYN_CODER_LEGACY_TEXT_TOOLS` | on | Run a complete native tool call the server left in the reply text; `0` disables |
 
 An implicitly discovered workspace `.env` cannot grant trusted permission or
-choose an executable. For example, the CLI ignores `SYN_CODER_PERMISSION=trusted`
-and `SYN_CODER_PYTHON_LSP_COMMAND` in such a file and prints a warning. Set
-these in the shell, or select a trusted file explicitly:
+choose an executable. The CLI ignores `SYN_CODER_PERMISSION=trusted` in such a
+file and prints a warning. Older `SYN_CODER_PYTHON_LSP` and
+`SYN_CODER_PYTHON_LSP_COMMAND` entries are ignored the same way; the agent does
+not start a language server. Set permission in the shell, or select a trusted
+file explicitly:
 
 ```bash
 syn-coder --config /path/to/settings.env            # CLI settings
@@ -395,16 +365,14 @@ syn-coder model install|verify
 ```
 
 Headless `run` prints one JSON object to stdout and writes a durable journal.
-`ok` / `execution_ok` describe controller completion, not proven code correctness.
-Use `task_outcome` (`completed`, `completed_unverified`, `incomplete`) and
-`verification_status` (`passed`, `diagnostics_only`, `unverified`, `failed`,
-`incomplete`) to distinguish successful behavior checks from syntax-only or
-missing verification. Failed/stale checks cannot silently become a verified pass.
-Project tests are evidence, not a proof that all requested behavior is correct;
-the evaluation runner also uses independent assertions outside the agent workspace.
+`ok` / `execution_ok` describe controller completion, not proven correctness.
+`task_outcome` is `completed` when nothing changed, `completed_unverified` when
+files changed without a recorded check, and `incomplete` when the turn stopped
+early. New sessions do not run a separate project checker, so a file change
+normally finishes unverified. Do not treat that as a passed test.
 
 ```bash
-cargo run --release -- run --workspace ~/my_flask_app --prompt "Add a /health endpoint"
+cargo run --release -- run --workspace ~/notes --prompt "Add a line to TODO.txt"
 ```
 
 ## Manual run
@@ -493,9 +461,7 @@ Syndicoder/
   src/session.rs        # task state, journals, checkpoints
   src/storage.rs        # atomic writes, SHA-256 revisions
   src/retrieval.rs      # lexical search / outline / index
-  src/python_project.rs # Python tree detection / PYTHON PROJECT block
-  src/python_tools.rs   # pytest / run_python / ruff / AST fallback
-  src/lsp/              # diagnostics-only Python LSP client
+  src/tool_dialect.rs   # native tool-call parsers for the Cognitive Core models
   profiles/             # starting-point hardware env files
   evals/                # public regression fixtures
   scripts/package.sh    # relocatable native tarball
@@ -521,8 +487,8 @@ Run the additional public smoke set with
 add `--list` to list its tasks. Reports include configuration and artifact hashes,
 seeds, and independent validator results. Keep held-out tasks separate. A
 successful syntax check does not establish behavioral correctness. Workspace
-mode restricts native file paths, but project checkers execute project code and
-are not a system sandbox. The [November evaluation](https://github.com/SampleBias/Syndicoder/blob/master/docs/validation/2026-11-02-harness-evaluation.md)
+mode restricts file paths and does not offer bash. Trusted mode can run shell
+commands with your account's permissions. Neither mode is a system sandbox. The [November evaluation](https://github.com/SampleBias/Syndicoder/blob/master/docs/validation/2026-11-02-harness-evaluation.md)
 records results for an earlier harness revision, before the current main branch's
 edge improvements.
 
