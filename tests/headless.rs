@@ -159,7 +159,7 @@ fn temp() -> std::path::PathBuf {
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir_all(&p).unwrap();
-    // Compare against the spelling SYN-Coder reports: the canonical path, minus
+    // Compare against the spelling Syndicoder reports: the canonical path, minus
     // the verbatim prefix Windows adds (the temp directory can be a short name).
     let resolved = p.canonicalize().unwrap();
     match resolved
@@ -230,7 +230,7 @@ fn help_and_version_advertise_syn_coder() {
     let help = cli().current_dir(&root).arg("--help").output().unwrap();
     assert!(help.status.success());
     let usage = String::from_utf8(help.stdout).unwrap();
-    assert!(usage.starts_with("SYN-Coder\n"));
+    assert!(usage.starts_with("Syndicoder\n"));
     assert!(usage.contains("syn-coder run"));
     let version = cli().current_dir(&root).arg("--version").output().unwrap();
     assert!(version.status.success());
@@ -624,7 +624,7 @@ fn new_sessions_use_syn_coder_and_legacy_sessions_resume_in_place() {
             request["messages"][0]["content"]
                 .as_str()
                 .unwrap()
-                .starts_with("You are SYN-Coder,")
+                .starts_with("You are Syndicoder,")
         );
     }
     fs::remove_dir_all(root).unwrap();
@@ -658,9 +658,35 @@ fn failed_syntax_check_cannot_be_reported_as_success() {
 }
 
 #[test]
-fn unparsed_gemma_tool_call_is_not_accepted_as_an_answer() {
+fn gemma_text_tool_call_is_executed() {
     let root = temp();
-    let raw = json!({"content":"<|tool_call>call:create_file{file_path:<|\"|>oops<|\"|>,content:<|\"|>wrong<|\"|>}<tool_call|>"});
+    let call = "<|tool_call>call:create_file{file_path:<|\"|>hello.py<|\"|>,content:<|\"|>print(1)<|\"|>}<tool_call|>";
+    let mock = Mock::with_template(
+        vec![
+            json!({"content": call}),
+            json!({"content": "Created hello.py."}),
+        ],
+        "<|tool_call>call:name{}<tool_call|>",
+    );
+    let output = run(&mock, &root, "workspace");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("hello.py")).unwrap(),
+        "print(1)"
+    );
+    let requests = mock.finish();
+    assert_eq!(requests[0]["stop"], json!(["<tool_call|>"]));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn malformed_gemma_tool_call_is_not_accepted_as_an_answer() {
+    let root = temp();
+    let raw = json!({"content":"<|tool_call>call:create_file{file_path:<|\"|>oops<tool_call|>"});
     let mock = Mock::with_template(
         vec![raw.clone(), raw.clone(), raw],
         "<|tool_call>call:name{}<tool_call|>",
@@ -670,11 +696,62 @@ fn unparsed_gemma_tool_call_is_not_accepted_as_an_answer() {
     assert_eq!(response(&output)["task"]["phase"], "incomplete");
     assert!(!root.join("oops").exists());
     let events = fs::read_to_string(root.join("session/events.jsonl")).unwrap();
-    assert!(events.contains("raw Gemma tool call"));
+    assert!(events.contains("Gemma"));
     let requests = mock.finish();
     assert_eq!(requests.len(), 3);
-    assert!(requests[0].get("stop").is_none());
+    assert_eq!(requests[0]["stop"], json!(["<tool_call|>"]));
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn json_phi_and_llama_text_tool_calls_are_executed() {
+    let cases = [
+        (
+            "lucy",
+            "<tool_call>\n{\"name\": \"create_file\", \"arguments\": {}}\n</tool_call>",
+            "<tool_call>\n{\"name\":\"create_file\",\"arguments\":{\"file_path\":\"hello.py\",\"content\":\"print(1)\"}}\n</tool_call>",
+            Some("</tool_call>"),
+        ),
+        (
+            "phi",
+            "<|tool_call|>[{\"name\":\"fn\",\"arguments\":{}}]<|/tool_call|>",
+            "<|tool_call|>[{\"name\":\"create_file\",\"arguments\":{\"file_path\":\"hello.py\",\"content\":\"print(1)\"}}]<|/tool_call|>",
+            Some("<|/tool_call|>"),
+        ),
+        (
+            "llama",
+            "<|python_tag|>{\"name\":\"fn\",\"parameters\":{}}",
+            "<|python_tag|>{\"name\":\"create_file\",\"parameters\":{\"file_path\":\"hello.py\",\"content\":\"print(1)\"}}",
+            None,
+        ),
+    ];
+    for (name, template, call, stop) in cases {
+        let root = temp();
+        let mock = Mock::with_template(
+            vec![
+                json!({"content": call}),
+                json!({"content": "Created hello.py."}),
+            ],
+            template,
+        );
+        let output = run(&mock, &root, "workspace");
+        assert!(
+            output.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("hello.py")).unwrap(),
+            "print(1)",
+            "{name}"
+        );
+        let requests = mock.finish();
+        match stop {
+            Some(marker) => assert_eq!(requests[0]["stop"], json!([marker]), "{name}"),
+            None => assert!(requests[0].get("stop").is_none(), "{name}"),
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[test]

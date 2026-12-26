@@ -557,25 +557,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "syn-coder"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "crossterm",
- "eventsource-stream",
- "futures-util",
- "libc",
- "owo-colors",
- "reqwest",
- "ring",
- "rustyline",
- "serde",
- "serde_json",
- "tokio",
- "walkdir",
-]
-
-[[package]]
 name = "nibble_vec"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1079,6 +1060,25 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "syn-coder"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crossterm",
+ "eventsource-stream",
+ "futures-util",
+ "libc",
+ "owo-colors",
+ "reqwest",
+ "ring",
+ "rustyline",
+ "serde",
+ "serde_json",
+ "tokio",
+ "walkdir",
 ]
 
 [[package]]

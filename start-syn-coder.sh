@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SYN-Coder launcher: install llama-server if needed, pick and download a GGUF
+# Syndicoder launcher: install llama-server if needed, pick and download a GGUF
 # sized for this machine, start the local model server, then run the harness.
 set -euo pipefail
 
@@ -47,7 +47,7 @@ load_config() {
     line="${line#export }"
     [[ "$line" == SYN_CODER_* || "$line" == NEMO_* ]] || continue
     if [[ ! "$line" =~ ^(SYN_CODER_|NEMO_)([A-Z0-9_]+)=(.*)$ ]]; then
-      echo "Invalid SYN-Coder config line; use SYN_CODER_KEY=literal-value" >&2; exit 1
+      echo "Invalid Syndicoder config line; use SYN_CODER_KEY=literal-value" >&2; exit 1
     fi
     prefix="${BASH_REMATCH[1]}"; key="SYN_CODER_${BASH_REMATCH[2]}"; value="${BASH_REMATCH[3]}"
     if [[ "$value" == \"*\" || "$value" == \'*\' ]]; then
@@ -97,7 +97,7 @@ CACHE_TYPE_V="${SYN_CODER_CACHE_TYPE_V:-q8_0}"
 MLOCK="${SYN_CODER_MLOCK:-0}"
 # Filled in by select_model once the helpers below are defined.
 MODEL_PRESET="" MODEL_REPO="" MODEL_FILE="" MODEL_PATH="" MODEL_REVISION=""
-MODEL_SHA256="" MODEL_BYTES="" MODEL_ALIAS="" HF_URL="" CTX=""
+MODEL_SHA256="" MODEL_BYTES="" MODEL_ALIAS="" MODEL_TOOL_DIALECT="" HF_URL="" CTX=""
 
 VENDOR_DIR="${SYN_CODER_VENDOR_DIR:-$DATA_ROOT/.vendor/llama.cpp}"
 LLAMA_REPO="${SYN_CODER_LLAMA_REPO:-ggml-org/llama.cpp}"
@@ -108,17 +108,11 @@ if [[ -n "$LLAMA_RELEASE" && ! "$LLAMA_RELEASE" =~ ^b[0-9]+$ ]]; then
 fi
 
 SERVER_PID=""
-MODEL_DOWNLOAD_PID=""
 MODEL_TRANSFER_PID=""
 SERVER_LOG="${SYN_CODER_SERVER_LOG:-$DATA_ROOT/.syn-coder-server.log}"
 LLAMA_LIB_DIR=""
 
 cleanup() {
-  if [[ -n "${MODEL_DOWNLOAD_PID}" ]]; then
-    kill "$MODEL_DOWNLOAD_PID" 2>/dev/null || true
-    wait "$MODEL_DOWNLOAD_PID" 2>/dev/null || true
-    MODEL_DOWNLOAD_PID=""
-  fi
   stop_model_transfer
   if [[ -n "${SERVER_PID}" ]] && kill -0 "${SERVER_PID}" 2>/dev/null; then
     kill "${SERVER_PID}" 2>/dev/null || true
@@ -141,7 +135,7 @@ print_banner() {
   if [[ -r "$ROOT/templates/syn-coder-banner.txt" ]]; then
     cat "$ROOT/templates/syn-coder-banner.txt" >&2
   else
-    printf 'SYN-Coder\n' >&2
+    printf 'Syndicoder\n' >&2
   fi
   printf '\n' >&2
 }
@@ -545,7 +539,7 @@ download_model() {
     free_kb="$(df -Pk "$(dirname "$MODEL_PATH")" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
     if [[ ! -e "$tmp" && "$free_kb" =~ ^[0-9]+$ ]] && (( free_kb < MODEL_BYTES / 1024 )); then
       log "Not enough free disk space for ${MODEL_FILE}: need $(format_gb "$MODEL_BYTES") GB in $(dirname "$MODEL_PATH")."
-      log "Free some space, set SYN_CODER_MODELS_DIR, or pick a smaller SYN_CODER_MODEL_PRESET (mini, small)."
+      log "Free some space, set SYN_CODER_MODELS_DIR, or pick a smaller model such as lucy or phi."
       exit 1
     fi
   fi
@@ -556,9 +550,7 @@ download_model() {
   log "${size_note} only happens once. An interrupted download resumes."
 
   if command -v curl >/dev/null 2>&1; then
-    local -a curl_progress=(--progress-bar)
-    [[ "${MODEL_DOWNLOAD_BACKGROUND:-0}" == 1 ]] && curl_progress=(--silent --show-error)
-    curl -L --fail "${curl_progress[@]}" -C - -o "$tmp" "$HF_URL" &
+    curl -L --fail --progress-bar -C - -o "$tmp" "$HF_URL" &
     MODEL_TRANSFER_PID=$!
   elif command -v wget >/dev/null 2>&1; then
     wget -c -O "$tmp" "$HF_URL" &
@@ -641,68 +633,87 @@ max_vram_mib() {
   if [[ "$value" =~ ^[0-9]+$ ]]; then echo "$value"; else echo 0; fi
 }
 
-# Pick the largest preset that should run comfortably. Without a detected GPU
-# the 4B model is the ceiling: larger ones load, but are too slow for a tool loop.
-detect_model_preset() {
-  local ram vram
-  ram="$(total_ram_mib)"
-  vram="$(max_vram_mib)"
-  if (( vram >= 22000 )); then echo large
-  elif (( vram >= 7000 )); then echo medium
-  elif (( vram >= 3500 )); then echo small
-  elif (( ram > 0 && ram < 7000 )); then echo mini
-  else echo small
-  fi
+# Qwen 3.5 4B Q4 is the strongest Cognitive Core agent that still fits a 4 GB
+# GPU or a 16 GB machine. Lucy is the fallback when that file will not fit.
+recommend_cognicore() {
+  local vram="${1:-}" ram="${2:-}"
+  if [[ -z "$vram" ]]; then vram="$(max_vram_mib)"; fi
+  if [[ -z "$ram" ]]; then ram="$(total_ram_mib)"; fi
+  if (( vram >= 3500 || ram >= 8000 )); then echo qwen; else echo lucy; fi
 }
 
-# One open-weight GGUF per hardware tier. Each entry pins the repository
-# revision and the publisher's SHA-256, so the download is verified.
+# 8192 is enough for the agent loop these models were trained in (4096) plus
+# compaction headroom, and it keeps the KV cache small. A 16 GB GPU can hold more.
+default_cognicore_ctx() {
+  local preset="$1" vram="${2:-0}"
+  if [[ "$preset" == falcon ]]; then echo 4096; return 0; fi
+  if (( vram >= 16000 )); then echo 16384; else echo 8192; fi
+}
+
+# Publisher revision, SHA-256, and byte size for the Q4_K_M file of each model.
+load_cognicore_preset() {
+  repo="" file="" revision="" sha="" bytes="" dialect="" max_ctx=131072
+  case "$1" in
+    qwen)
+      repo=S4MPL3BI4S/CogniCore-Qwen3.5-4B-GGUF
+      file=CogniCore-Qwen3.5-4B-Q4_K_M.gguf bytes=2741248992
+      revision=0523840ad1754650d3b42f9aa305897501ccf44f
+      sha=3725c54014d5312ca88f8b6651e0bd809f006e6378b257a5d9e9115912321ea8
+      dialect=qwen max_ctx=262144 ;;
+    gemma)
+      repo=S4MPL3BI4S/CogniCore-Gemma-4-E4B-GGUF
+      file=CogniCore-Gemma-4-E4B-Q4_K_M.gguf bytes=5302274208
+      revision=a6cd20aa17f8d2bbd9b36fb826a93516a91b9cca
+      sha=59aa1b48abb44079764a733f79b5ced7b1ad503c82b61837e04d9d3b05fa5a17
+      dialect=gemma max_ctx=131072 ;;
+    phi)
+      repo=S4MPL3BI4S/CogniCore-Phi-4-Mini-3.8B-GGUF
+      file=CogniCore-Phi-4-Mini-3.8B-Q4_K_M.gguf bytes=2493845536
+      revision=bf51fb434b70faf2ba201ed44f775abf5f37de60
+      sha=df3d95895549eebaf5cdea0ee778679886a91acce35ad4a9fa98434e0420bfd6
+      dialect=phi max_ctx=131072 ;;
+    lucy)
+      repo=S4MPL3BI4S/CogniCore-Lucy-1.7B-GGUF
+      file=CogniCore-Lucy-1.7B-Q4_K_M.gguf bytes=1107414624
+      revision=168e754a04fde865e59e52c652c478a3482a28c2
+      sha=4bf71dcbe51825b0c72e3b6ba5a2f0c340221e4501b8aef2312390c9577c0a57
+      dialect=lucy max_ctx=40960 ;;
+    llama)
+      repo=S4MPL3BI4S/CogniCore-Llama-3.2-3B-GGUF
+      file=CogniCore-Llama-3.2-3B-Q4_K_M.gguf bytes=2019382208
+      revision=d4ebcf507a20bf833b08b850102d864003e99d0f
+      sha=8a013cb4b14d5e10f699508e8e8c106160f5d290c50596b84dfee7130784d8cb
+      dialect=llama max_ctx=131072 ;;
+    falcon)
+      repo=S4MPL3BI4S/CogniCore-Falcon-7B-GGUF
+      file=CogniCore-Falcon-7B-Q4_K_M.gguf bytes=4856915456
+      revision=8eefa58d5c4851037a7b74ce89c8563959822cc2
+      sha=13b49186475b9af09c82b3c831473de697564fdba09ec99074b558481f2d53dd
+      dialect=falcon max_ctx=4096 ;;
+    *) return 1 ;;
+  esac
+}
+
+# One Cognitive Core Q4_K_M per preset. Each entry pins the repository revision
+# and the publisher's SHA-256, so the download is verified.
 select_model() {
-  local repo file revision sha bytes ctx=16384 custom=0
+  local repo="" file="" revision="" sha="" bytes="" dialect="" max_ctx=131072 custom=0
   MODEL_PRESET="${SYN_CODER_MODEL_PRESET:-auto}"
   if [[ -n "${SYN_CODER_MODEL_REPO:-}${SYN_CODER_MODEL_FILE:-}${SYN_CODER_MODEL_PATH:-}" ]]; then
     custom=1
   fi
-  if [[ "$MODEL_PRESET" == auto ]]; then
-    if [[ "$custom" == 1 ]]; then MODEL_PRESET=small; else MODEL_PRESET="$(detect_model_preset)"; fi
-  fi
-  case "$MODEL_PRESET" in
-    mini) # under 8 GB RAM
-      repo=unsloth/Qwen3.5-2B-GGUF file=Qwen3.5-2B-Q4_K_M.gguf bytes=1280835840
-      revision=f6d5376be1edb4d416d56da11e5397a961aca8ae
-      sha=aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223 ;;
-    small) # 8 GB RAM on CPU, or a 4-6 GB GPU
-      repo=unsloth/Qwen3.5-4B-GGUF file=Qwen3.5-4B-Q4_K_M.gguf bytes=2740937888
-      revision=e87f176479d0855a907a41277aca2f8ee7a09523
-      sha=00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4 ;;
-    medium) # 8-16 GB GPU, or a 16 GB Apple Silicon Mac
-      repo=unsloth/Qwen3.5-9B-GGUF file=Qwen3.5-9B-Q4_K_M.gguf bytes=5680522464
-      revision=3885219b6810b007914f3a7950a8d1b469d598a5
-      sha=03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8 ;;
-    large) # 24 GB GPU
-      repo=unsloth/Qwen3.8-27B-GGUF file=Qwen3.8-27B-UD-Q4_K_M.gguf bytes=16464440224 ctx=32768
-      revision=43f522df59109a037f64f1e29ab1eff5c00e8e1e
-      sha=322e194ff79741c7baa497c240f677f54b201b0efab44ca8e50f122b39123482 ;;
-    nemotron) # the original SYN-Coder model
-      repo=S4MPL3BI4S/Nemotron-3-Nano-4B-Coding-Agent-GGUF
-      file=Nemotron-3-Nano-4B-Coding-Agent-Q4_K_M.gguf bytes=2837073024
-      revision=887ce639634143e784a966dc26b4df53486ae81d
-      sha=67514959734347b17cce57ab75e9e91cd469e57830acbd8ee2a4363060431741 ;;
-    gemma4) # opt-in coding-agent fine-tune
-      repo=S4MPL3BI4S/gemma4-coding-agent
-      file=gemma-4-E4B-it.Q4_K_M.gguf bytes=5335274944
-      revision=659ee84acf247b242897af9a7cb646339ebeca24
-      sha=59fcabeca6ade1b5a90b2230e7e174e7c6f7e9c8b7a79f0b4db3cc23326e3e32 ;;
-    *)
-      echo "SYN_CODER_MODEL_PRESET must be auto, mini, small, medium, large, nemotron, or gemma4" >&2
-      exit 1 ;;
-  esac
   if [[ "$custom" == 1 ]]; then
-    # A user-chosen model: nothing about the preset's file applies to it.
+    # A user-chosen file: nothing about a preset's checksum applies to it.
     MODEL_PRESET=custom
-    revision=main sha="" bytes=""
+    revision=main sha="" bytes="" dialect=""
     if [[ -n "${SYN_CODER_MODEL_PATH:-}" && -z "${SYN_CODER_MODEL_FILE:-}" ]]; then
-      file="$(basename "$SYN_CODER_MODEL_PATH")"
+      file="$(basename -- "$SYN_CODER_MODEL_PATH")"
+    fi
+  else
+    if [[ "$MODEL_PRESET" == auto ]]; then MODEL_PRESET="$(recommend_cognicore)"; fi
+    if ! load_cognicore_preset "$MODEL_PRESET"; then
+      echo "SYN_CODER_MODEL_PRESET must be auto, qwen, gemma, phi, lucy, llama, or falcon" >&2
+      exit 1
     fi
   fi
   MODEL_REPO="${SYN_CODER_MODEL_REPO:-$repo}"
@@ -720,62 +731,59 @@ select_model() {
   if [[ "$MODEL_REVISION" != "$revision" ]]; then sha="" bytes=""; fi
   MODEL_SHA256="$sha"
   MODEL_BYTES="$bytes"
+  MODEL_TOOL_DIALECT="$dialect"
   MODEL_ALIAS="${MODEL_FILE%.gguf}"
   HF_URL="https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/${MODEL_FILE}"
-  CTX="${SYN_CODER_CTX:-$ctx}"
+  if [[ "$custom" == 1 ]]; then
+    CTX="${SYN_CODER_CTX:-8192}"
+  else
+    if [[ -n "${SYN_CODER_CTX:-}" ]]; then CTX="$SYN_CODER_CTX"; else CTX="$(default_cognicore_ctx "$MODEL_PRESET" "$(max_vram_mib)")"; fi
+    if [[ "$CTX" =~ ^[0-9]+$ && "$max_ctx" =~ ^[0-9]+$ ]] && (( CTX > max_ctx )); then
+      log "Clamping context from ${CTX} to ${max_ctx} for the ${MODEL_PRESET} Cognitive Core model."
+      CTX="$max_ctx"
+    fi
+  fi
+}
+
+# Interactive startup can take any Cognitive Core model. Enter keeps the
+# hardware recommendation. Non-interactive runs keep that recommendation.
+prompt_cognicore_model() {
+  [[ -t 0 && -t 1 ]] || return 0
+  case "${SYN_CODER_MODEL_MENU:-}" in
+     0|off|false) return 0 ;;
+  esac
+  [[ "${SYN_CODER_MODEL_PRESET:-auto}" == auto ]] || return 0
+  [[ -z "${SYN_CODER_MODEL_REPO:-}${SYN_CODER_MODEL_FILE:-}${SYN_CODER_MODEL_PATH:-}" ]] || return 0
+
+  local recommended="$MODEL_PRESET" choice=""
+  log ""
+  log "Recommended for this machine: ${recommended} (${MODEL_FILE})"
+  log "Cognitive Core models (Q4_K_M). Press Enter for the recommendation."
+  log "  1) qwen    Qwen3.5 4B      2.7 GB   best agent on a 4 GB GPU or 16 GB machine"
+  log "  2) gemma   Gemma 4 E4B     5.3 GB   strong agent; needs more memory than a 4 GB GPU"
+  log "  3) phi     Phi-4-mini 3.8B 2.5 GB"
+  log "  4) lucy    Lucy 1.7B       1.1 GB   fastest, for machines that cannot hold Qwen"
+  log "  5) llama   Llama 3.2 3B    2.0 GB"
+  log "  6) falcon  Falcon 7B       4.9 GB   context capped at 4096"
+  if ! read -r -p "Model [1-6, default ${recommended}]: " choice; then
+    choice=""
+  fi
+  case "$(printf '%s' "$choice" | tr '[:upper:]' '[:lower:]')" in
+    "") export SYN_CODER_MODEL_PRESET="$recommended" ;;
+    1|qwen) export SYN_CODER_MODEL_PRESET=qwen ;;
+    2|gemma) export SYN_CODER_MODEL_PRESET=gemma ;;
+    3|phi) export SYN_CODER_MODEL_PRESET=phi ;;
+    4|lucy) export SYN_CODER_MODEL_PRESET=lucy ;;
+    5|llama) export SYN_CODER_MODEL_PRESET=llama ;;
+    6|falcon) export SYN_CODER_MODEL_PRESET=falcon ;;
+    *)
+      log "Unknown choice '${choice}'; using ${recommended}."
+      export SYN_CODER_MODEL_PRESET="$recommended"
+      ;;
+  esac
+  select_model
 }
 select_model
-
-model_prompt_allowed() {
-  [[ -t 0 && -t 2 && "${SYN_CODER_MODEL_PRESET:-auto}" == auto && \
-     -z "${SYN_CODER_MODEL_REPO:-}${SYN_CODER_MODEL_FILE:-}${SYN_CODER_MODEL_PATH:-}${SYN_CODER_MODEL_REVISION:-}${SYN_CODER_MODEL_SHA256:-}" ]]
-}
-
-download_model_with_choice() {
-  if ! model_prompt_allowed; then
-    download_model
-    return
-  fi
-
-  (
-    trap 'stop_model_transfer; exit 143' TERM INT
-    MODEL_DOWNLOAD_BACKGROUND=1
-    download_model
-  ) &
-  MODEL_DOWNLOAD_PID=$!
-
-  local answer choice=""
-  printf '\nTry an experimental model? [y/N] ' >&2
-  IFS= read -r answer || answer=""
-  if [[ "$answer" == y || "$answer" == Y || "$answer" == yes || "$answer" == YES ]]; then
-    while :; do
-      printf '\n  1) Nemotron 4B coding agent (2.8 GB)\n  2) Gemma 4 coding agent (5.34 GB; experimental)\n  0) Keep the automatically selected model\nChoose [0-2]: ' >&2
-      IFS= read -r answer || answer=0
-      case "$answer" in
-        1) choice=nemotron; break ;;
-        2) choice=gemma4; break ;;
-        0|'') break ;;
-        *) log "Please enter 0, 1, or 2." ;;
-      esac
-    done
-  fi
-
-  if [[ -n "$choice" ]]; then
-    log "Switching to ${choice}; keeping any partial default-model download for later."
-    kill "$MODEL_DOWNLOAD_PID" 2>/dev/null || true
-    wait "$MODEL_DOWNLOAD_PID" 2>/dev/null || true
-    MODEL_DOWNLOAD_PID=""
-    SYN_CODER_MODEL_PRESET="$choice"
-    select_model
-    log "Selected model: ${MODEL_FILE} (preset ${MODEL_PRESET})"
-    download_model
-  else
-    local status=0
-    wait "$MODEL_DOWNLOAD_PID" || status=$?
-    MODEL_DOWNLOAD_PID=""
-    return "$status"
-  fi
-}
 
 ensure_writable_log() {
   if [[ -n "${SYN_CODER_SERVER_LOG:-}" ]]; then
@@ -872,6 +880,19 @@ start_server() {
   fi
   LLAMA_LIB_DIR="$(cd "$(dirname "$llama_server")" && pwd)"
 
+  # Falcon's GGUF metadata advertises 2048 tokens. The model card raises that
+  # to at most 4096 with --override-kv; older servers stay at the native cap.
+  local falcon_override=0 help_text=""
+  if [[ "$MODEL_PRESET" == falcon ]]; then
+    help_text="$(LD_LIBRARY_PATH="${LLAMA_LIB_DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$llama_server" --help 2>&1 || true)"
+    if [[ "$help_text" == *--override-kv* ]]; then
+      falcon_override=1
+    elif [[ "$CTX" =~ ^[0-9]+$ ]] && (( CTX > 2048 )); then
+      log "This llama-server cannot raise Falcon's native 2048-token context; clamping."
+      CTX=2048
+    fi
+  fi
+
   # Otherwise the health check below would pass against somebody else's server
   # while ours fails to bind, and the agent would talk to the wrong model.
   if curl -fsS --max-time 2 "http://${HOST}:${PORT}/health" >/dev/null 2>&1; then
@@ -896,19 +917,11 @@ start_server() {
     --cache-type-v "$CACHE_TYPE_V"
     --jinja
   )
-
-  # The pinned Gemma GGUF's embedded template has no tool support. Use the
-  # model's native tool-aware template, including for subsequent tool results.
-  if [[ "$MODEL_PRESET" == gemma4 ]]; then
-    local gemma_template="$ROOT/templates/gemma4.jinja"
-    if [[ ! -r "$gemma_template" ]]; then
-      log "Missing Gemma 4 chat template: $gemma_template"; return 1
-    fi
-    args+=(--chat-template-file "$gemma_template")
+  if [[ "$falcon_override" == 1 ]]; then
+    args+=(--override-kv "falcon.context_length=int:${CTX}")
   fi
 
   if [[ "${SYN_CODER_IDLE_TIMEOUT_SECS:-0}" != "0" ]]; then
-    local help_text
     help_text="$(LD_LIBRARY_PATH="$LLAMA_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$llama_server" --help 2>&1)"
     if [[ "$help_text" == *--sleep-idle-seconds* ]]; then
       args+=(--sleep-idle-seconds "$SYN_CODER_IDLE_TIMEOUT_SECS")
@@ -957,9 +970,12 @@ run_agent() {
   export SYN_CODER_API_KEY="${SYN_CODER_API_KEY:-local}"
   # So the CLI budgets prompt size against the same context window as llama-server.
   export SYN_CODER_CTX="${CTX}"
+  if [[ "$MODEL_PRESET" != custom && -n "$MODEL_TOOL_DIALECT" ]]; then
+    export SYN_CODER_TOOL_DIALECT="$MODEL_TOOL_DIALECT"
+  fi
 
   log
-  log "Launching SYN-Coder..."
+  log "Launching Syndicoder..."
   log "Endpoint: ${SYN_CODER_BASE_URL}"
   log "Model:    ${SYN_CODER_MODEL}"
   log "Context:  ${SYN_CODER_CTX}"
@@ -977,15 +993,16 @@ run_agent() {
   elif command -v syn-coder >/dev/null 2>&1; then
     syn-coder --workspace "$WORKSPACE" "$@"
   else
-    log "SYN-Coder binary not found. Install the release bundle or set SYN_CODER_CLI."; return 1
+    log "Syndicoder binary not found. Install the release bundle or set SYN_CODER_CLI."; return 1
   fi
 }
 
 main() {
   print_banner
-  log "SYN-Coder startup"
+  prompt_cognicore_model
+  log "Syndicoder startup"
   log "Model: ${MODEL_FILE} (preset ${MODEL_PRESET}; ${MODEL_REPO})"
-  log "       Override with SYN_CODER_MODEL_PRESET=mini|small|medium|large|nemotron|gemma4"
+  log "       Choose with SYN_CODER_MODEL_PRESET=qwen|gemma|phi|lucy|llama|falcon"
   log
 
   mkdir -p "$DATA_ROOT"
@@ -1017,7 +1034,7 @@ main() {
 
   warn_if_root
   ensure_writable_log
-  download_model_with_choice
+  download_model
   warn_if_low_vram "$llama_server"
   start_server "$llama_server"
   if [[ "${1:-}" == "--runtime-start" ]]; then

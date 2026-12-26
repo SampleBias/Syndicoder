@@ -216,7 +216,7 @@ pub fn parse_config(text: &str) -> Result<Vec<(String, String)>> {
         };
         let (key, raw) = line
             .split_once('=')
-            .context("SYN-Coder config entries must be KEY=literal-value")?;
+            .context("Syndicoder config entries must be KEY=literal-value")?;
         let name = &key[prefix.len()..];
         if name.is_empty()
             || !name
@@ -267,7 +267,7 @@ pub async fn management(cli: &Cli) -> Result<bool> {
         "chat" | "run" => return Ok(false),
         "help" => {
             std::println!(
-                "SYN-Coder\n\n  syn-coder [chat] --workspace PATH\n  syn-coder run --workspace PATH --prompt TEXT [--permission read-only|workspace|trusted]\n  syn-coder --resume SESSION_DIR [--prompt TEXT] run\n  syn-coder doctor | status | config | bench\n  syn-coder runtime install|start|update\n  syn-coder model install|verify\n\nOptions: --config FILE --session-dir PATH --max-tokens N --json\nConfiguration precedence: CLI > environment > selected .env > defaults.\nWorkspace permission constrains native file paths; project checkers execute project code.\nUse read-only for untrusted repositories. Trusted mode enables arbitrary shell and Python."
+                "Syndicoder\n\n  syn-coder [chat] --workspace PATH\n  syn-coder run --workspace PATH --prompt TEXT [--permission read-only|workspace|trusted]\n  syn-coder --resume SESSION_DIR [--prompt TEXT] run\n  syn-coder doctor | status | config | bench\n  syn-coder runtime install|start|update\n  syn-coder model install|verify\n\nOptions: --config FILE --session-dir PATH --max-tokens N --json\nConfiguration precedence: CLI > environment > selected .env > defaults.\nWorkspace permission constrains native file paths; project checkers execute project code.\nUse read-only for untrusted repositories. Trusted mode enables arbitrary shell and Python."
             );
         }
         "version" => std::println!("syn-coder {}", env!("CARGO_PKG_VERSION")),

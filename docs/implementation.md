@@ -1,15 +1,15 @@
 # Harness and edge implementation
 
-SYN-Coder bounds tool execution and records checks in each session. The
+Syndicoder bounds tool execution and records checks in each session. The
 September 8 delivery introduced the harness features listed below. The follow-up
-[build review](https://github.com/SampleBias/SYN-Coder/blob/master/docs/build-review-2026-09-09.md) records fixes and validation; remaining
+[build review](https://github.com/SampleBias/Syndicoder/blob/master/docs/build-review-2026-09-09.md) records fixes and validation; remaining
 work includes hardware measurements, release publication, and broader coverage.
 
-The [follow-up evaluation checkpoint](https://github.com/SampleBias/SYN-Coder/blob/master/docs/evaluation-fixes-2026-09-09.md) records
+The [follow-up evaluation checkpoint](https://github.com/SampleBias/Syndicoder/blob/master/docs/evaluation-fixes-2026-09-09.md) records
 additional tool/context fixes and the unfinished live-model investigation.
 Automated checks pass, but live coding readiness is not yet established.
 
-The [September 28 edge review and implementation](https://github.com/SampleBias/SYN-Coder/blob/master/docs/edge-review-2026-09-28.md)
+The [September 28 edge review and implementation](https://github.com/SampleBias/Syndicoder/blob/master/docs/edge-review-2026-09-28.md)
 supersedes the older tool-outcome, compaction, and verification descriptions with
 typed outcomes, immutable history, bounded evidence, batching, and live measurements.
 These dated reports preserve the names, commands, and model identifiers used

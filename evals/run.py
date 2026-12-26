@@ -116,7 +116,7 @@ def main():
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--output-dir", type=Path, help="Retain fixture workspaces, sessions, and CLI output for diagnosis")
-    parser.add_argument("--config", type=Path, help="Use a SYN-Coder config file for each task")
+    parser.add_argument("--config", type=Path, help="Use a Syndicoder config file for each task")
     parser.add_argument("--base-url", help="Local model endpoint (overrides SYN_CODER_BASE_URL)")
     parser.add_argument("--report", type=Path, help="Write the aggregate JSON report to a file")
     args = parser.parse_args()

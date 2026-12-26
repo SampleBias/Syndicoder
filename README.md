@@ -1,21 +1,20 @@
-# SYN-Coder
+# Syndicoder
 
 Python-first local coding agent.
 
-SYN-Coder is a Rust CLI harness optimized for Python development: streaming chat,
+Syndicoder is a Rust CLI harness optimized for Python development: streaming chat,
 pytest/ruff helpers, diagnostics via basedpyright/pyright (with local fallbacks),
 bash/filesystem navigation, and Tab path autocomplete. Other languages still work
 through file tools and bash. The launcher picks an open-weight model sized for
-the machine it runs on, from a 1.3 GB model for small laptops up to a 16.5 GB
-model for a 24 GB GPU. See [Model](#model).
+the machine it runs on. Startup offers the six Cognitive Core GGUFs and
+recommends CogniCore Qwen3.5 4B when the machine can hold it. See [Model](#model).
 
 ```
-╭───────────────────╮
-│   >_  SYN-Coder   │
-╰───────────────────╯
+▗▄▄▖▗▖  ▗▖▗▖  ▗▖▗▄▄▄ ▗▄▄▄▖ ▗▄▄▖ ▗▄▖ ▗▄▄▄ ▗▄▄▄▖▗▄▄▖
+▐▌    ▝▚▞▘ ▐▛▚▖▐▌▐▌  █  █  ▐▌   ▐▌ ▐▌▐▌  █▐▌   ▐▌ ▐▌
+ ▝▀▚▖  ▐▌  ▐▌ ▝▜▌▐▌  █  █  ▐▌   ▐▌ ▐▌▐▌  █▐▛▀▀▘▐▛▀▚▖
+▗▄▄▞▘  ▐▌  ▐▌  ▐▌▐▙▄▄▀▗▄█▄▖▝▚▄▄▖▝▚▄▞▘▐▙▄▄▀▐▙▄▄▖▐▌ ▐▌
 ```
-
-![SYN-Coder Python-first welcome screen](docs/assets/session.png)
 
 ## What it does
 
@@ -41,8 +40,8 @@ No cloud API keys and no hosted providers. Everything runs on your machine.
 - Rust toolchain (`cargo`)
 - `curl` and `tar`
 - `sha256sum` or `shasum` to verify downloads
-- 1.3 to 16.5 GB of disk for the model, depending on the preset (2.7 GB for the
-  default on an 8 GB machine), plus RAM/VRAM for inference
+- 1.1 to 5.3 GB of disk for the selected Cognitive Core model, plus RAM/VRAM
+  for inference
 - Optional for best Python diagnostics: `basedpyright` or `pyright` on `PATH`
 - Optional: `pytest`, `ruff`
 
@@ -57,8 +56,8 @@ checks, even though the model downloader also supports `wget`.
 ## Quick start
 
 ```bash
-git clone https://github.com/SampleBias/SYN-Coder.git
-cd SYN-Coder
+git clone https://github.com/SampleBias/Syndicoder.git
+cd Syndicoder
 chmod +x start-syn-coder.sh
 ./start-syn-coder.sh
 ```
@@ -66,12 +65,12 @@ chmod +x start-syn-coder.sh
 The startup script will:
 
 1. Read literal `SYN_CODER_*` settings from `.env` (the environment takes precedence)
-2. Print the SYN-Coder banner and the model preset selected for this machine
+2. Print the Syndicoder banner and, on an interactive terminal, ask which Cognitive Core model to use
 3. Install `llama-server` automatically if it is not already available
 4. Download the selected GGUF into `models/` if missing (resumable, and
    checked against the publisher's SHA-256)
 5. Start `llama-server` with `--jinja` (required for tool calling)
-6. Build and launch the SYN-Coder CLI against `http://127.0.0.1:8080/v1`
+6. Build and launch the Syndicoder CLI against `http://127.0.0.1:8080/v1`
 
 The launcher checks available disk space before a model download, resumes an
 interrupted download, and moves a file with a failed checksum aside. It also
@@ -79,49 +78,21 @@ stops if another server responds to the health check on its configured port. A
 source checkout is rebuilt before launch so an older CLI binary is not used by
 accident.
 
-This example uses `SYN_CODER_MODEL_PRESET=mini`. The launcher downloads the
-Qwen3.5-2B GGUF and verifies its SHA-256 before use:
-
-![SYN-Coder launcher downloading and verifying Qwen3.5-2B](docs/assets/startup-download.png)
-
-The CPU server then passes its health check on the configured local port,
-allowing the launcher to open the CLI:
-
-![SYN-Coder launcher confirming local server readiness and showing the CLI endpoint](docs/assets/startup-ready.png)
-
-### Choosing an experimental model
-
-On an interactive launch with automatic model selection, the launcher begins
-preparing the default model and asks whether to try an experimental model.
-
-![SYN-Coder asking whether to keep Qwen or switch to Nemotron 4B or Gemma 4](docs/assets/experimental-model-selection.png)
-
-Here the launcher is preparing the default Qwen download. Entering `y` opens
-the menu; no experimental model has been selected yet.
-
-To try an experimental model yourself:
-
-1. Enter `y` at **Try an experimental model?**
-2. Enter `1` for Nemotron 4B or `2` for Gemma 4. Enter `0` to keep the
-   automatically selected model.
-3. The launcher downloads the selected model if needed, verifies it, and starts
-   the server. If the default model was still downloading, its partial file is
-   retained so that download can resume later.
-
-Press Enter at the first prompt to keep the default. Explicit model settings and
-non-interactive launches skip the prompt, as do model/runtime management
-commands and attach mode.
+The automatic choice is CogniCore Qwen3.5 4B Q4 when the machine has at least
+8 GB of RAM or about 3.5 GB of GPU memory, and CogniCore Lucy 1.7B otherwise.
+An interactive terminal can pick any of the other Cognitive Core models before
+the download starts. Non-interactive runs keep the recommendation.
 
 ## Windows
 
-SYN-Coder runs natively on Windows 10 and 11. It needs
+Syndicoder runs natively on Windows 10 and 11. It needs
 [Git for Windows](https://gitforwindows.org/), because the launcher and the
 agent's shell tool both use its bash, and [Rust](https://rustup.rs/) to build
 the CLI. From **Git Bash**:
 
 ```bash
-git clone https://github.com/SampleBias/SYN-Coder.git
-cd SYN-Coder
+git clone https://github.com/SampleBias/Syndicoder.git
+cd Syndicoder
 ./start-syn-coder.sh
 ```
 
@@ -130,7 +101,7 @@ cd SYN-Coder
   use `SYN_CODER_LLAMA_BACKEND=vulkan`, `cuda`, or `cpu`. The CUDA build also
   downloads its runtime libraries.
 - GPU memory for the model preset is read from `nvidia-smi`. With another GPU
-  brand, choose `SYN_CODER_MODEL_PRESET` yourself if the automatic choice is too small.
+  brand, choose `SYN_CODER_MODEL_PRESET` yourself if the automatic choice does not fit.
 - Shell commands run through Git's bash, not `cmd` or PowerShell. If bash is
   installed somewhere unusual, point `SYN_CODER_BASH` at `bash.exe`.
 - Python tools look for a virtualenv's `Scripts\python.exe`, then `python`,
@@ -180,7 +151,7 @@ At the REPL, navigate to your project and ask for a change. These are example
 inputs; `You […]>` shows the name of the current directory:
 
 ```text
-You [SYN-Coder]> /cd ~/my_flask_app
+You [Syndicoder]> /cd ~/my_flask_app
 You [my_flask_app]> Add a /health endpoint and a pytest for it
 You [my_flask_app]> /add app/
 You [my_flask_app]> Refactor the routes module and keep tests green
@@ -227,11 +198,11 @@ command is executing. Long-running bash commands are killed when interrupted.
 Example:
 
 ```text
-You [SYN-Coder]> Build a small Flask app in test_app/
+You [Syndicoder]> Build a small Flask app in test_app/
 ^I
 ── Interrupted ──
 Enter guidance for the agent. Empty line = continue without notes.
-Guide [SYN-Coder]> Use plain HTML templates, no Jinja macros
+Guide [Syndicoder]> Use plain HTML templates, no Jinja macros
 Guidance recorded — resuming.
 ```
 
@@ -306,9 +277,9 @@ needed to install the server or fetch Python packages.
 
 ## Performance
 
-SYN-Coder includes bounded resource controls and inference-efficiency mechanisms.
+Syndicoder includes bounded resource controls and inference-efficiency mechanisms.
 These are not a guarantee of faster or more accurate coding; see the
-[edge validation report](https://github.com/SampleBias/SYN-Coder/blob/master/docs/edge-review-2026-09-28.md) for measured results and limits.
+[edge validation report](https://github.com/SampleBias/Syndicoder/blob/master/docs/edge-review-2026-09-28.md) for measured results and limits.
 
 | Feature | What it does |
 | --- | --- |
@@ -337,7 +308,7 @@ Copy `.env.example` to `.env` if you want persistent overrides.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SYN_CODER_BASE_URL` | `http://127.0.0.1:8080/v1` | Local OpenAI-compatible base URL |
-| `SYN_CODER_MODEL` | the GGUF file name, e.g. `Qwen3.5-4B-Q4_K_M` | Model id sent to the server |
+| `SYN_CODER_MODEL` | the GGUF file name, e.g. `CogniCore-Qwen3.5-4B-Q4_K_M` | Model id sent to the server |
 | `SYN_CODER_API_KEY` | `local` | Optional; unused unless the server enforces auth |
 | `SYN_CODER_MAX_TOKENS` | `4096` | Max completion tokens per model request |
 | `SYN_CODER_MAX_CONTINUATIONS` | `2` | Auto-resume when output hits the token limit |
@@ -347,7 +318,7 @@ Copy `.env.example` to `.env` if you want persistent overrides.
 | `SYN_CODER_PERMISSION` | `trusted` | `read-only` / `workspace` / `trusted` |
 | `SYN_CODER_TEMPERATURE` | `0.6` | Sampling temperature |
 | `SYN_CODER_TOP_P` | `0.95` | Nucleus sampling |
-| `SYN_CODER_TOP_K` | `20` | Top-k sampling (the Qwen model cards recommend 20) |
+| `SYN_CODER_TOP_K` | `20` | Top-k sampling |
 | `SYN_CODER_SEED` | `-1` | Server seed (`-1` leaves sampling unseeded) |
 | `SYN_CODER_THINKING` | `off` | Set `on` to opt into template thinking; reasoning text never executes tools |
 | `SYN_CODER_CONTEXT_BUDGET` | `SYN_CODER_CTX - SYN_CODER_MAX_TOKENS - 512` | Max prompt tokens (messages + tool schemas); auto-compacts/retries on overflow |
@@ -357,7 +328,7 @@ Copy `.env.example` to `.env` if you want persistent overrides.
 | `SYN_CODER_WORKSPACE` | current directory | Workspace root; also `--workspace PATH` |
 | `SYN_CODER_SESSION_DIR` | `~/.local/state/syn-coder/sessions/<id>` | Durable journal + checkpoint directory |
 | `SYN_CODER_CONFIG` | `$SYN_CODER_WORKSPACE/.env` | Literal `SYN_CODER_*` key=value file (not shell) |
-| `SYN_CODER_LEGACY_TEXT_TOOLS` | on | Run a complete XML tool call the server left in the reply text; `0` disables |
+| `SYN_CODER_LEGACY_TEXT_TOOLS` | on | Run a complete native tool call the server left in the reply text; `0` disables |
 
 An implicitly discovered workspace `.env` cannot grant trusted permission or
 choose an executable. For example, the CLI ignores `SYN_CODER_PERMISSION=trusted`
@@ -375,14 +346,15 @@ Launcher overrides for `./start-syn-coder.sh`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `SYN_CODER_MODEL_PRESET` | `auto` | `mini`, `small`, `medium`, `large`, `nemotron`, or `gemma4`; `auto` picks by RAM/VRAM |
-| `SYN_CODER_MODEL_REPO` / `SYN_CODER_MODEL_FILE` | from the preset | Any other Hugging Face GGUF with a tool-calling template |
+| `SYN_CODER_MODEL_PRESET` | `auto` | `qwen`, `gemma`, `phi`, `lucy`, `llama`, or `falcon`; `auto` recommends from RAM and GPU memory |
+| `SYN_CODER_MODEL_MENU` | on | `off` skips the interactive model list and keeps the recommendation |
+| `SYN_CODER_MODEL_REPO` / `SYN_CODER_MODEL_FILE` | from the preset | Set only to point at a file you already chose; the menu lists Cognitive Core models |
 | `SYN_CODER_MODEL_PATH` | `models/<preset file>` | Local GGUF path |
 | `SYN_CODER_MODEL_REVISION` | pinned per preset | Repository revision; `main` follows upstream without the pinned checksum |
 | `SYN_CODER_MODEL_SHA256` | pinned per preset | Expected SHA-256 of the GGUF |
 | `SYN_CODER_SERVER_START_TIMEOUT` | `300` | Seconds to wait for the model to load |
 | `SYN_CODER_HOST` / `SYN_CODER_PORT` | `127.0.0.1` / `8080` | Server bind address |
-| `SYN_CODER_CTX` | `16384` (`32768` for `large`) | Context size |
+| `SYN_CODER_CTX` | `8192` (`16384` when GPU memory is at least 16 GB; `4096` for Falcon) | Context size |
 | `SYN_CODER_GPU_LAYERS` | `auto` | GPU offload layers (`0` for CPU; `auto` / `fit` for low-VRAM) |
 | `SYN_CODER_THREADS` | unset | Optional CPU thread count |
 | `SYN_CODER_PARALLEL` | `1` | Server slots (1 = full context for single-agent use) |
@@ -441,7 +413,7 @@ If the server is already running:
 
 ```bash
 export SYN_CODER_BASE_URL=http://127.0.0.1:8080/v1
-export SYN_CODER_MODEL=Qwen3.5-4B-Q4_K_M
+export SYN_CODER_MODEL=CogniCore-Qwen3.5-4B-Q4_K_M
 cargo run --release -- --workspace "$PWD"
 ```
 
@@ -449,10 +421,10 @@ Example `llama-server` command:
 
 ```bash
 llama-server \
-  --model models/Qwen3.5-4B-Q4_K_M.gguf \
+  --model models/CogniCore-Qwen3.5-4B-Q4_K_M.gguf \
   --host 127.0.0.1 \
   --port 8080 \
-  --ctx-size 16384 \
+  --ctx-size 8192 \
   --n-gpu-layers 99 \
   --parallel 1 \
   --flash-attn on \
@@ -465,89 +437,51 @@ llama-server \
 
 ## Model
 
-`./start-syn-coder.sh` chooses a preset from the machine's memory. Set
-`SYN_CODER_MODEL_PRESET` to choose yourself.
+`./start-syn-coder.sh` recommends one Cognitive Core Q4_K_M model and, on an
+interactive terminal, lets you download any of the others. Set
+`SYN_CODER_MODEL_PRESET` to skip the menu.
 
-| Preset | Model (Q4 GGUF) | Download | Picked automatically for | License |
+| Preset | Model | Download | Tool-call text | License |
 | --- | --- | ---: | --- | --- |
-| `mini` | [Qwen3.5-2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF) | 1.3 GB | Detected RAM below 7,000 MiB when GPU memory is below 3,500 MiB | Apache-2.0 |
-| `small` | [Qwen3.5-4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) | 2.7 GB | 3,500–6,999 MiB detected GPU memory, or the default when no larger GPU or low RAM is detected | Apache-2.0 |
-| `medium` | [Qwen3.5-9B](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) | 5.7 GB | 7,000–21,999 MiB detected GPU memory | Apache-2.0 |
-| `large` | [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) | 16.5 GB | 22,000 MiB or more detected GPU memory | Apache-2.0 |
-| `nemotron` | [Nemotron-3-Nano-4B-Coding-Agent](https://huggingface.co/S4MPL3BI4S/Nemotron-3-Nano-4B-Coding-Agent-GGUF) | 2.8 GB | never; original coding-agent preset | NVIDIA Nemotron Open Model License |
-| `gemma4` | [Gemma 4 coding agent](https://huggingface.co/S4MPL3BI4S/gemma4-coding-agent) | 5.34 GB | never; experimental opt-in | See model repository |
+| `qwen` | [CogniCore Qwen3.5 4B](https://huggingface.co/S4MPL3BI4S/CogniCore-Qwen3.5-4B-GGUF) | 2.7 GB | `<tool_call><function=…>` | Apache-2.0 |
+| `gemma` | [CogniCore Gemma 4 E4B](https://huggingface.co/S4MPL3BI4S/CogniCore-Gemma-4-E4B-GGUF) | 5.3 GB | `<|tool_call>call:name{…}<tool_call|>` | Apache-2.0 |
+| `phi` | [CogniCore Phi-4-mini 3.8B](https://huggingface.co/S4MPL3BI4S/CogniCore-Phi-4-Mini-3.8B-GGUF) | 2.5 GB | `<|tool_call|>[…json…]<|/tool_call|>` | MIT |
+| `lucy` | [CogniCore Lucy 1.7B](https://huggingface.co/S4MPL3BI4S/CogniCore-Lucy-1.7B-GGUF) | 1.1 GB | `<tool_call>{name, arguments}` | Apache-2.0 |
+| `llama` | [CogniCore Llama 3.2 3B](https://huggingface.co/S4MPL3BI4S/CogniCore-Llama-3.2-3B-GGUF) | 2.0 GB | `<|python_tag|>{name, parameters}` | Llama 3.2 |
+| `falcon` | [CogniCore Falcon 7B](https://huggingface.co/S4MPL3BI4S/CogniCore-Falcon-7B-GGUF) | 4.9 GB | `<tool_call>{name, arguments}` | Apache-2.0 |
 
 How the choice is made:
 
+- `auto` recommends `qwen` when GPU memory is at least 3,500 MiB or system RAM
+  is at least 8 GB. Otherwise it recommends `lucy`.
 - GPU memory comes from `nvidia-smi`. On Apple Silicon two thirds of system RAM
-  counts as GPU memory. AMD and Intel GPU memory is not detected, so the choice
-  falls back to system RAM unless you set the preset.
-- GPU memory takes priority over RAM when it reaches 3,500 MiB. With no
-  detected GPU memory, the launcher selects `mini` for detected RAM below
-  7,000 MiB and `small` otherwise, including when RAM cannot be detected.
-- Without a detected GPU the 4B model is the ceiling. Larger models load on a
-  CPU but generate too slowly for a multi-step tool loop.
+  counts as GPU memory. AMD and Intel GPU memory is not detected, so those
+  machines follow the RAM rule unless you set the preset yourself.
+- A terminal shows all six models and waits for a number. Enter keeps the
+  recommendation. `SYN_CODER_MODEL_MENU=off` or a non-interactive run skips the
+  question.
+- Qwen stays the recommendation on a large GPU. It is the strongest agent in
+  this catalog, not the largest file. Gemma needs more memory than a 4 GB GPU.
+  Falcon's context is capped at 4,096 tokens.
+- The harness reads the server's chat template and parses only that family's
+  tool-call syntax. Structured `tool_calls` from `llama-server` are still used
+  when the server provides them. Thinking stays off unless `SYN_CODER_THINKING=on`.
 - None of the repositories is gated, so no Hugging Face account is needed.
 - Each preset pins a repository revision and that file's SHA-256, so a download
   is verified against the publisher's own checksum.
+- Context defaults to 8,192 tokens (16,384 when GPU memory is at least 16 GB).
+  These models were evaluated at 4,096; the runtime compacts longer histories.
 
-Why these models: all four share the XML tool-call template this harness already
-handles (`<tool_call><function=...>`), expose the same `enable_thinking` switch,
-and are Apache-2.0. The original Nemotron fine-tune passed at most one of the
-four fixtures in this repository's recorded runs
-([November evaluation](https://github.com/SampleBias/SYN-Coder/blob/master/docs/validation/2026-11-02-harness-evaluation.md)); it
-stays available as `SYN_CODER_MODEL_PRESET=nemotron`.
+`SYN_CODER_MODEL_PATH` still points at a GGUF you already have. The startup
+list itself only offers the Cognitive Core models above.
 
-Not yet measured: the new presets have not been run through `evals/run.py`. The
-selection rests on the model cards, published benchmarks, and the template
-match, so record a baseline on your hardware before relying on it.
-
-To choose the original model explicitly, run:
-
-```bash
-SYN_CODER_MODEL_PRESET=nemotron ./start-syn-coder.sh
-```
-
-To try the Gemma 4 coding-agent fine-tune, run:
-
-```bash
-SYN_CODER_MODEL_PRESET=gemma4 ./start-syn-coder.sh
-```
-
-This selects the text-only Q4_K_M GGUF. Because its embedded template does not
-describe tool calls, the launcher supplies a bundled Gemma 4 tool-aware chat
-template. Gemma remains an experimental option; its coding performance has not
-been benchmarked with this harness. The launcher does not load the separate
-vision projector. The Gemma template is only selected for this preset; Qwen,
-Nemotron, and custom models use their own templates. In attach mode, configure
-the external server with a compatible Gemma 4 tool template yourself; the
-launcher cannot change an existing server.
-With llama-server b10051, a local smoke test exercised a read, a file creation,
-and Python diagnostics through the pinned Gemma model and this template.
-
-The bundled template comes from Google's Gemma 4 model and is distributed under
-Apache-2.0; see [templates/LICENSE-APACHE-2.0](templates/LICENSE-APACHE-2.0).
-To check template rendering with a local llama-server and GGUF, run:
-
-```bash
-SYN_CODER_TEST_LLAMA_SERVER=/path/to/llama-server SYN_CODER_TEST_GGUF=/path/to/model.gguf \
-  python3 -m unittest discover -s tests -p test_gemma4_template.py
-```
-
-Any other GGUF whose chat template supports tool calling works too:
-
-```bash
-SYN_CODER_MODEL_REPO=ibm-granite/granite-4.2-3b-GGUF \
-SYN_CODER_MODEL_FILE=granite-4.2-3b-Q4_K_M.gguf ./start-syn-coder.sh
-```
-
-Model weights are governed by their own licenses, linked above. The SYN-Coder
+Model weights are governed by their own licenses, linked above. The Syndicoder
 harness itself is MIT-licensed.
 
 ## Project layout
 
 ```text
-SYN-Coder/
+Syndicoder/
   Cargo.toml
   LICENSE
   README.md
@@ -566,7 +500,7 @@ SYN-Coder/
   evals/                # public regression fixtures
   scripts/package.sh    # relocatable native tarball
   docs/implementation.md
-  docs/assets/          # README screenshots
+  docs/assets/          # documentation screenshots
   models/               # downloaded GGUF (gitignored)
   .vendor/llama.cpp/    # auto-installed llama-server (gitignored)
 ```
@@ -588,13 +522,13 @@ add `--list` to list its tasks. Reports include configuration and artifact hashe
 seeds, and independent validator results. Keep held-out tasks separate. A
 successful syntax check does not establish behavioral correctness. Workspace
 mode restricts native file paths, but project checkers execute project code and
-are not a system sandbox. The [November evaluation](https://github.com/SampleBias/SYN-Coder/blob/master/docs/validation/2026-11-02-harness-evaluation.md)
+are not a system sandbox. The [November evaluation](https://github.com/SampleBias/Syndicoder/blob/master/docs/validation/2026-11-02-harness-evaluation.md)
 records results for an earlier harness revision, before the current main branch's
 edge improvements.
 
-See the [September 9 build review](https://github.com/SampleBias/SYN-Coder/blob/master/docs/build-review-2026-09-09.md) for completed
+See the [September 9 build review](https://github.com/SampleBias/Syndicoder/blob/master/docs/build-review-2026-09-09.md) for completed
 fixes, release checks, and live validation results.
-The [follow-up checkpoint](https://github.com/SampleBias/SYN-Coder/blob/master/docs/evaluation-fixes-2026-09-09.md) records the
+The [follow-up checkpoint](https://github.com/SampleBias/Syndicoder/blob/master/docs/evaluation-fixes-2026-09-09.md) records the
 unfinished live-model investigation and the next experiment to run.
 
 ## License

@@ -13,9 +13,8 @@ cp -R templates "$PACKAGE_STAGE/$PACKAGE_NAME/libexec/syn-coder/"
 cp README.md LICENSE .env.example "$PACKAGE_STAGE/$PACKAGE_NAME/share/syn-coder/"
 DOC_ROOT="$PACKAGE_STAGE/$PACKAGE_NAME/share/syn-coder"
 cp -R profiles "$DOC_ROOT/"
-mkdir -p "$DOC_ROOT/docs" "$DOC_ROOT/templates"
+mkdir -p "$DOC_ROOT/docs"
 cp -R docs/assets docs/implementation.md "$DOC_ROOT/docs/"
-cp templates/LICENSE-APACHE-2.0 "$DOC_ROOT/templates/"
 mkdir -p dist
 tar -czf "dist/$PACKAGE_NAME.tar.gz" -C "$PACKAGE_STAGE" "$PACKAGE_NAME"
 if command -v sha256sum >/dev/null 2>&1; then
