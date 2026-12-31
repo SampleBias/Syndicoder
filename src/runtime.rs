@@ -398,6 +398,8 @@ pub fn effective_config() -> Value {
         ("SYN_CODER_CACHE_TYPE_V", "q8_0"),
         ("SYN_CODER_FLASH_ATTN", "on"),
         ("SYN_CODER_TOOL_ROUNDS", "32"),
+        ("SYN_CODER_TOOL_RESULT_BYTES", "1600"),
+        ("SYN_CODER_HISTORY_TOKENS", "32768"),
         (
             "SYN_CODER_CONTEXT_BUDGET",
             "derived from context and output reserve",
