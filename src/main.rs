@@ -11,6 +11,8 @@
 //!   SYN_CODER_MAX_TOKENS            optional, default: 4096
 //!   SYN_CODER_MAX_CONTINUATIONS     optional, default: 2 (auto-resume when output hits max_tokens)
 //!   SYN_CODER_TOOL_ROUNDS           optional, default: 32
+//!   SYN_CODER_TOOL_RESULT_BYTES     optional, default: 1600 (bytes of each tool result shown to the model)
+//!   SYN_CODER_HISTORY_TOKENS        optional, default: 32768 (estimated tokens of history kept between tool rounds)
 //!   SYN_CODER_CONTEXT_BUDGET        optional, default: SYN_CODER_CTX - SYN_CODER_MAX_TOKENS - 512 (prompt tokens)
 //!   SYN_CODER_CTX                   optional, default: 16384 (server context; used for budget default)
 //!   SYN_CODER_SSE_IDLE_TIMEOUT_SECS optional, default: 300 (abort if SSE stalls; 0 = wait forever)
@@ -106,7 +108,9 @@ const SYSTEM_PROMPT: &str = r#"You are Syndicoder, a local agent for writing cod
 - Do not install packages unless the user asks."#;
 
 /// Bytes of tool JSON kept in the prompt. The full result stays in the session.
-const TOOL_RESULT_BYTE_CAP: usize = 1_600;
+/// Defaults sized for small windows; raise both when the server context is large.
+const DEFAULT_TOOL_RESULT_BYTES: u64 = 1_600;
+const DEFAULT_HISTORY_TOKENS: u64 = 32_768;
 const MEMORY_MARK: &str = "[Syndicoder memory]";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -436,6 +440,8 @@ struct SynCoder {
     task_started: Instant,
     generated_tokens: u64,
     task_token_limit: u64,
+    tool_result_bytes: usize,
+    history_token_limit: u32,
     task_timeout: Duration,
     measured_tokens: Option<u32>,
     last_output_speed: Option<OutputSpeed>,
@@ -548,6 +554,16 @@ impl SynCoder {
             task_started: Instant::now(),
             generated_tokens: 0,
             task_token_limit: runtime::env_u64("SYN_CODER_TASK_TOKENS", 16384)?,
+            tool_result_bytes: runtime::env_u64(
+                "SYN_CODER_TOOL_RESULT_BYTES",
+                DEFAULT_TOOL_RESULT_BYTES,
+            )?
+            .max(64) as usize,
+            history_token_limit: runtime::env_u64(
+                "SYN_CODER_HISTORY_TOKENS",
+                DEFAULT_HISTORY_TOKENS,
+            )?
+            .min(u32::MAX as u64) as u32,
             task_timeout: Duration::from_secs(runtime::env_u64(
                 "SYN_CODER_TASK_TIMEOUT_SECS",
                 900,
@@ -870,7 +886,7 @@ impl SynCoder {
 
     fn checkpoint(&mut self) -> Result<()> {
         if self.pending.is_empty() {
-            shrink_messages_to_budget(&mut self.conversation_history, 32_768);
+            shrink_messages_to_budget(&mut self.conversation_history, self.history_token_limit);
         }
         self.session.save(
             &self.workspace_cwd,
@@ -1054,7 +1070,7 @@ impl SynCoder {
             let prompt = output.prompt_json()?;
             let full_output = output.json()?;
             let result_id = storage::hash(full_output.as_bytes());
-            let limit = tool_result_byte_limit(self.context_token_budget);
+            let limit = tool_result_byte_limit(self.context_token_budget, self.tool_result_bytes);
             let result = context::bound(&prompt, limit, &result_id);
             if result != prompt {
                 self.session.save_output(&result_id, &full_output)?;
@@ -2502,11 +2518,11 @@ fn estimate_message_tokens(message: &Value) -> u32 {
     estimate_chars_to_tokens(chars)
 }
 
-fn tool_result_byte_limit(context_token_budget: u32) -> usize {
+fn tool_result_byte_limit(context_token_budget: u32, cap: usize) -> usize {
     // Tool JSON dominates prefill on an 8k window. Full output stays in the
     // session and can be paged back with read_tool_output.
     let scaled = (context_token_budget as usize / 3).saturating_mul(2);
-    scaled.clamp(64, TOOL_RESULT_BYTE_CAP)
+    scaled.clamp(64, cap)
 }
 
 fn shrink_messages_to_budget(messages: &mut Vec<Value>, budget: u32) -> bool {
@@ -4594,6 +4610,20 @@ print("hi")
         );
         let used: u32 = messages.iter().map(estimate_message_tokens).sum();
         assert!(used <= 200);
+    }
+
+    #[test]
+    fn tool_result_limit_is_configurable_and_bounded_by_context() {
+        let default = DEFAULT_TOOL_RESULT_BYTES as usize;
+        assert_eq!(default, 1_600);
+        assert_eq!(DEFAULT_HISTORY_TOKENS, 32_768);
+        // Unset: the same limit at every context size that reached it before.
+        assert_eq!(tool_result_byte_limit(11_776, default), 1_600);
+        assert_eq!(tool_result_byte_limit(60_928, default), 1_600);
+        // Raised: honoured with a large window, still scaled down with a small one.
+        assert_eq!(tool_result_byte_limit(60_928, 16_000), 16_000);
+        assert_eq!(tool_result_byte_limit(3_000, 16_000), 2_000);
+        assert_eq!(tool_result_byte_limit(3, usize::MAX), 64);
     }
 
     #[test]
